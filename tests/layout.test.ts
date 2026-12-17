@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampSize, dockRect, elementName, isInside, layoutFor, shortPath } from '../src/shared/layout';
+import { clampSize, dockRect, elementName, isInside, layoutFor, regionsFor, shortPath } from '../src/shared/layout';
 
 describe('layout breakpoints', () => {
   it('stacks below 640 px and splits from 640 px', () => {
@@ -52,5 +52,28 @@ describe('shortPath', () => {
   it('gets the element name', () => {
     expect(elementName(long)).toBe('Label');
     expect(elementName('Login')).toBe('Login');
+  });
+});
+
+describe('regionsFor — the same header everywhere', () => {
+  const modes = ['float', 'dock', 'snap'] as const;
+  const tabs = ['compare', 'snags'] as const;
+  const views = ['main', 'settings'] as const;
+  for (const mode of modes) for (const tab of tabs) for (const view of views) for (const wide of [false, true]) {
+    it(`${mode} · ${tab} · ${view} · ${wide ? 'wide' : 'narrow'} has the header`, () => {
+      expect(regionsFor({ mode, tab, view, wide }).header).toBe(true);
+    });
+  }
+
+  it('Snap keeps the panes; Snags/Settings open as a side column with the element bar on top', () => {
+    expect(regionsFor({ mode: 'snap', tab: 'compare', view: 'main', wide: true })).toEqual({ header: true, elementBar: false, main: 'snap-panes', side: 'none' });
+    expect(regionsFor({ mode: 'snap', tab: 'snags', view: 'main', wide: false })).toMatchObject({ elementBar: true, main: 'snap-panes', side: 'snags' });
+    expect(regionsFor({ mode: 'snap', tab: 'compare', view: 'settings', wide: false })).toMatchObject({ main: 'snap-panes', side: 'settings' });
+  });
+
+  it('Float/Dock: settings replace the content; wide Compare adds the spec column', () => {
+    expect(regionsFor({ mode: 'float', tab: 'compare', view: 'settings', wide: false })).toMatchObject({ main: 'settings', elementBar: false });
+    expect(regionsFor({ mode: 'dock', tab: 'compare', view: 'main', wide: true })).toMatchObject({ main: 'compare', side: 'spec', elementBar: true });
+    expect(regionsFor({ mode: 'float', tab: 'snags', view: 'main', wide: false })).toMatchObject({ main: 'snags', side: 'none' });
   });
 });

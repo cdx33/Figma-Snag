@@ -3,7 +3,7 @@
 A private Figma plugin for design QA. Select an element in a design, compare its screen with a screenshot of the real build, and log "snags" that carry the element's spec. Export them as a ZIP that Claude (or a person) can read.
 
 - **Compare**: the selected element's screen is shown with the element outlined, next to, over (with an opacity slider) or as a difference against an iOS or Android build screenshot. Alignment (nudge, scale, "Skip status bar") lives under "Adjust alignment" and is saved per screen and platform.
-- **Selected element bar**: always pinned under the header. It shows `screen › … › element`, the node type and size. Click it for the full path, node id and spec, with copy buttons.
+- **Selected element bar**: pinned under the header (in Snap, at the top of the Snags/Settings column). It shows `screen › … › element`, the node type and size. Click it for the full path, node id and spec, with copy buttons.
 - **Snags**: a description, a severity (**Broken**, **Off-design** or **Polish**), a platform, an optional "Expected" value built from the spec, and an optional colour measured on the build (with ΔE2000 against the design colour). Snags can be posted as Figma comments.
 - **Export for Claude**: `README.md`, `snags.md`, `data.json` (`figma-snag-export@1`) and, optionally, `images/SNAG-n.png`.
 
@@ -35,11 +35,18 @@ Commit the rebuilt `dist/` along with your source changes.
 
 ## Using it
 
-The window has three bands. At the top: the header (**Compare | Snags**, ⚙ Settings, Dock) and the selected-element bar. In the middle: the content. At the bottom: the **Add snag** button, always in the same place. When the window is 640 px or wider, the preview sits on the left and details or snags on the right.
+The header is the same in every window placement (Float, Dock right, Snap to screen) and always 68 px tall, in two rows:
+
+```
+Row 1: [Compare | Snags 3]            (Follow ◯ in Snap)  [▭ ⇥ ⧉]  [⚙]
+Row 2: [iOS | Android]  (↻ ◎ in Snap)                     [?]  [+ Snag]
+```
+
+Below it is the selected-element bar (Float and Dock), then the content. ⚙ opens Settings in the content area and stays pressed. Click it again or press Esc to close. When the window is 640 px or wider, the preview sits on the left and details or snags on the right.
 
 **Compare.** Select any layer inside a top-level frame. Pick iOS or Android beside the screenshot actions, then drop, paste (⌘V / Ctrl+V) or choose a build screenshot. Switch between **Side by side**, **Overlay** (with an opacity slider) and **Difference**.
 
-**Add snag** (N) opens a sheet over the lower half of the window, so the preview stays visible. Type the description first. Severity and platform come preset from your defaults. "Details" holds the expected-spec chip and the colour picker. Save with ⌘↵ / Ctrl+↵ and close with Esc.
+**+ Snag** (N) opens a sheet over the lower half of the window, so the preview stays visible. Type the description first. Severity and platform come preset from your defaults. "Details" holds the expected-spec chip and the colour picker. Save with ⌘↵ / Ctrl+↵ and close with Esc.
 
 | Severity | Colour | Use for | In exports and comments |
 | --- | --- | --- | --- |
@@ -64,9 +71,10 @@ Stored data still uses `P1/P2/P3`, so snags from v1 work as they are.
 
 The header has one placement control next to the tabs: icons with tooltips, or a single button with a small menu below 400 px wide. Your last choice is remembered. Settings → Defaults → **Window placement on open** can be Float, Dock right, Snap to screen or Remember last (the default; the first run opens in Float).
 
-- **Float** ▭ (default): a normal window. Drag the grip in the bottom-right corner to resize (minimum 320×480). The size and position are remembered.
+- **Float** ▭ (default): a normal window. The size and position are remembered.
 - **Dock right** ⇥ (Shift+D): about 380 px wide and as tall as the canvas, at its right edge. Going back to Float restores the previous size and position.
-- **Snap to screen** ⧉ (S): the window lies over the selected screen. The design pane covers the frame exactly, at the canvas zoom. The build screenshot pane sits directly to its right at the same scale, and a slim toolbar runs along the top: placement, **Follow**, Re-snap ↻, Fine-tune ◎, iOS/Android and **+ Snag**.
+- **Snap to screen** ⧉ (S): the window lies over the selected screen, with the header above the frame. The design pane covers the frame exactly, at the canvas zoom. The build screenshot pane sits directly to its right at the same scale.
+  - **Snags** and **Settings** open as a 320 px column to the right of the build pane, so the design pane stays where it is. The selected-element bar sits at the top of that column. If there's no room on the canvas, the column is drawn over the build pane instead.
   - Frames bigger than the visible canvas are clamped to it. They keep the same scale, and the hidden part scrolls (mouse wheel scrolls both panes together). Near the right edge, the design pane gets narrower so the build pane keeps at least 160 px.
   - **Follow** (Snap only): the plugin checks the canvas view every 250 ms. Once you stop panning or zooming for about 300 ms, it snaps again; selecting another screen re-snaps too. If you drag the window yourself, Follow turns off ("Follow paused"). Re-snap ↻ or turning Follow on lines it up again.
   - When Snap can't be applied, the window stays in Float and tells you why:
@@ -76,15 +84,23 @@ The header has one placement control next to the tabs: icons with tooltips, or a
     - "This Figma version can't move plugin windows".
     - "Couldn't align exactly — opened beside the screen" (the window didn't land where asked, checked with `figma.ui.getPosition()`).
 
+### Resizing
+
+Drag the grip in the bottom-right corner, or the right or bottom edge of the window (6 px strips with a resize cursor). The drag keeps working when the pointer leaves the window. The size shows briefly while you drag. The minimum is 320×480; a snapped window can be shorter, down to the header plus a 120 px pane.
+
+- Each placement remembers its own size: Float, Dock right and Snap are stored separately (`ui-sizes` in clientStorage).
+- **Snap**: resizing turns Follow off ("Follow off — window resized") and keeps the scale. A smaller window clips the panes and you scroll instead. The size you leave becomes a cap for later snaps.
+- **Double-click the grip** to reset the size for the current placement.
+
 **How Snap lines up (offsets).** Every position is computed in canvas units, which is what `figma.ui.reposition()` and `figma.ui.getPosition().canvasSpace` use. Converting with `figma.viewport.bounds` and `zoom` that way means Figma's toolbar and side panels don't matter. Only the plugin window's own chrome sits between the window's position and the iframe, and plugin code can't measure it, so it uses documented defaults (in `src/shared/placement.ts`):
 
 | Offset | Default | Meaning |
 | --- | --- | --- |
 | Title bar | 40 px | Figma's plugin-window header above the iframe (UI3) |
 | Border | 1 px | Window border on each side |
-| Toolbar | 32 px | Figma Snag's own Snap toolbar above the panes |
+| Header | 68 px | Figma Snag's own header, the same in every placement (`HEADER_H`) |
 
-The window goes at `frame − (border, titleBar + toolbar) / zoom`. If the design pane is a few pixels off on your machine (another Figma version or OS scaling), open **Fine-tune ◎** in Snap and nudge it with the arrow keys (Shift = 5 px) until the edges line up. The correction is saved for this computer, and you can reset it in Settings.
+The window goes at `frame − (border, titleBar + header) / zoom`. If the design pane is a few pixels off on your machine (another Figma version or OS scaling), open **Fine-tune ◎** in Snap and nudge it with the arrow keys (Shift = 5 px) until the edges line up. The correction is saved for this computer, and you can reset it in Settings.
 
 ### Keyboard
 
@@ -144,7 +160,7 @@ build.mjs             esbuild: code.js + a single inlined ui.html
 src/shared/           pure logic, unit-tested: spec, colour/ΔE, ids, storage (+ migration), severity, settings defaults,
                       Figma REST calls (comments, token test), export, geometry, layout
 src/code/main.ts      plugin main thread: selection, frame export, storage, navigation
-src/code/placement.ts window manager: Float / Dock right / Snap to screen, Follow
+src/code/placement.ts window manager: Float / Dock right / Snap to screen, Follow, per-placement sizes
 src/ui/               plugin UI (plain TypeScript, no framework; JSZip for the export)
 tests/                vitest unit tests
 ```

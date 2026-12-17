@@ -1,5 +1,4 @@
-import { layoutFor } from '../shared/layout';
-import { renderActionBar } from './actionBar';
+import { layoutFor, regionsFor } from '../shared/layout';
 import { acceptScreenshotFile, cancelPick, fitWidth, isPicking, nudge, renderCompare, syncCompareData, toggleMode, toggleStatusBar, zoomShot } from './compare';
 import { getToken } from './comments';
 import { ensureChildren, h, isTyping, sheetOpen, toast } from './dom';
@@ -11,6 +10,7 @@ import { renderSettings } from './settings';
 import { closeShortcuts, toggleShortcuts } from './shortcuts';
 import { applyWindowState, toggleDock, toggleSnap } from './placementUi';
 import { renderSidePanel } from './sidePanel';
+import { installResizeHandles } from './resize';
 import { renderSnapView, stopTuning } from './snapView';
 import { openSnagForm } from './snagForm';
 import { reloadSnags, renderSnags } from './snags';
@@ -21,43 +21,48 @@ const top = h('div', { class: 'top' });
 const content = h('main', { class: 'content' });
 const colMain = h('div', { class: 'col col-main' });
 const colSide = h('div', { class: 'col col-side' });
-let bar: HTMLElement | null = null;
 app.append(top, content);
 
 const addSnag = () => openSnagForm({ kind: 'new' }, () => reloadSnags());
 
+/** Tells the main thread whether the Snap column is wanted (so Snap can widen the window). */
+let sideSent = false;
+function syncSnapSide() {
+  const want = state.view === 'settings' || state.tab === 'snags';
+  if (want === sideSent || !state.init) return;
+  sideSent = want;
+  call('setSnapSide', want).then(applyWindowState).catch(() => {});
+}
+
 function render() {
-  ensureChildren(top, [renderHeader(), ...(state.view === 'main' ? [renderElementBar()] : [])]);
+  const header = renderHeader(addSnag);
   if (!state.init) {
+    ensureChildren(top, [header]);
     ensureChildren(content, [h('div', { class: 'empty' }, 'Loading…')]);
     return;
   }
-  document.body.classList.toggle('wide', state.wide);
-  const snap = state.init.window.mode === 'snap' && !!state.init.window.view;
+  syncSnapSide();
+  const w = state.init.window;
+  const snap = w.mode === 'snap' && !!w.view;
+  const r = regionsFor({ mode: snap ? 'snap' : w.mode === 'snap' ? 'float' : w.mode, tab: state.tab, view: state.view, wide: state.wide });
+  document.body.classList.toggle('wide', state.wide && !snap);
   document.body.classList.toggle('snap', snap);
-  if (snap) {
-    // Snap to screen: only the slim toolbar and the two panes.
-    ensureChildren(top, []);
-    ensureChildren(content, [renderSnapView(addSnag)]);
-    bar?.remove();
+  ensureChildren(top, r.elementBar && !snap ? [header, renderElementBar()] : [header]);
+
+  if (r.main === 'snap-panes') {
+    const sideContent = r.side === 'none' ? null
+      : [renderElementBar(), r.side === 'settings' ? renderSettings() : renderSnags()];
+    ensureChildren(content, [renderSnapView(sideContent)]);
     return;
   }
-  if (state.view === 'settings') {
-    ensureChildren(colMain, [renderSettings()]);
+  const main = r.main === 'settings' ? renderSettings() : r.main === 'snags' ? renderSnags() : renderCompare();
+  ensureChildren(colMain, [main]);
+  if (r.side === 'none') {
     ensureChildren(content, [colMain]);
-    bar?.remove();
-    return;
-  }
-  if (state.wide) {
-    ensureChildren(colMain, [renderCompare()]);
-    ensureChildren(colSide, [state.tab === 'compare' ? renderSidePanel() : renderSnags()]);
-    ensureChildren(content, [colMain, colSide]);
   } else {
-    ensureChildren(colMain, [state.tab === 'compare' ? renderCompare() : renderSnags()]);
-    ensureChildren(content, [colMain]);
+    ensureChildren(colSide, [r.side === 'spec' ? renderSidePanel() : renderSnags()]);
+    ensureChildren(content, [colMain, colSide]);
   }
-  bar = renderActionBar(addSnag);
-  if (bar.parentNode !== app) app.append(bar);
 }
 subscribe(render);
 
@@ -153,27 +158,7 @@ document.addEventListener('paste', (e) => {
   acceptScreenshotFile(file);
 });
 
-// Resize grip, bottom-right (the window itself is resized by the main thread).
-const grip = h('div', { class: 'grip', title: 'Drag to resize', 'aria-hidden': 'true' });
-document.body.append(grip);
-grip.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  grip.setPointerCapture(e.pointerId);
-  grip.classList.add('active');
-  const startX = e.clientX, startY = e.clientY, w = window.innerWidth, hgt = window.innerHeight;
-  let raf = 0;
-  const move = (ev: PointerEvent) => {
-    cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(() => call('resize', w + ev.clientX - startX, hgt + ev.clientY - startY));
-  };
-  const up = () => {
-    grip.classList.remove('active');
-    grip.removeEventListener('pointermove', move);
-    grip.removeEventListener('pointerup', up);
-  };
-  grip.addEventListener('pointermove', move);
-  grip.addEventListener('pointerup', up);
-});
+installResizeHandles();
 
 async function boot() {
   state.wide = layoutFor(window.innerWidth) === 'split';

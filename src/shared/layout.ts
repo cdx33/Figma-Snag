@@ -1,3 +1,4 @@
+import type { Placement } from './placement';
 import { PATH_SEPARATOR } from './tree';
 
 export const MIN_SIZE = { width: 320, height: 480 };
@@ -72,4 +73,23 @@ function middleEllipsis(s: string, max: number): string {
 export function elementName(path: string): string {
   const parts = path.split(PATH_SEPARATOR);
   return parts[parts.length - 1] || path;
+}
+
+export interface Regions {
+  /** The same header (tabs, placement, platform, + Snag) in every placement. */
+  header: true;
+  elementBar: boolean;
+  main: 'compare' | 'snags' | 'settings' | 'snap-panes';
+  side: 'none' | 'spec' | 'snags' | 'settings';
+}
+
+/** Which parts of the window are shown. Snap keeps the panes and adds a column for Snags/Settings. */
+export function regionsFor(o: { mode: Placement; tab: 'compare' | 'snags'; view: 'main' | 'settings'; wide: boolean }): Regions {
+  if (o.mode === 'snap') {
+    const side = o.view === 'settings' ? 'settings' : o.tab === 'snags' ? 'snags' : 'none';
+    return { header: true, elementBar: side !== 'none', main: 'snap-panes', side };
+  }
+  if (o.view === 'settings') return { header: true, elementBar: false, main: 'settings', side: 'none' };
+  if (o.wide) return { header: true, elementBar: true, main: 'compare', side: o.tab === 'compare' ? 'spec' : 'snags' };
+  return { header: true, elementBar: true, main: o.tab, side: 'none' };
 }

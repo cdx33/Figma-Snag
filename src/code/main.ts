@@ -190,6 +190,8 @@ const rpc: { [K in keyof Rpc]: (...args: Parameters<Rpc[K]>) => Promise<ReturnTy
     return { moved };
   },
   resize: (width, height) => win.resize(width, height),
+  resetSize: () => win.resetSize(),
+  setSnapSide: (open) => win.setSnapSide(open),
   setPlacement: (mode) => win.setPlacement(mode),
   setFollow: (on) => win.setFollow(on),
   resnap: () => win.snap(),

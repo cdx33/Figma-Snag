@@ -361,10 +361,6 @@ async function removeCurrentShot() {
 function renderShotRow() {
   const hasShot = !!state.shot;
   clear(shotRow,
-    segmented<Platform>([
-      { value: 'ios', label: 'iOS', title: 'Build screenshot for iOS' },
-      { value: 'android', label: 'Android', title: 'Build screenshot for Android' },
-    ], state.platform, setPlatform, 'Screenshot platform'),
     hasShot
       ? [h('button', { onclick: chooseFile, title: 'Replace the build screenshot' }, 'Replace…'),
         h('button', { class: 'ghost danger', onclick: removeCurrentShot, title: 'Remove this screenshot' }, 'Remove')]

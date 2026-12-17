@@ -1,12 +1,14 @@
 import { clampSize, DEFAULT_SIZE, dockRect, isInside, type Rect } from '../shared/layout';
 import type { WindowState } from '../shared/messages';
 import {
-  afterSnapFailure, besideRect, isPrecise, SNAP_MESSAGES, snapLayout, switchPlacement,
-  type Geometry, type Offset, type Placement, type PlacementState, type SnapView,
+  afterSnapFailure, besideRect, isPrecise, resizeSnapView, SNAP_MESSAGES, snapLayout, switchPlacement,
+  type Geometry, type Offset, type Placement, type PlacementState, type Size, type SnapView,
 } from '../shared/placement';
+import { forget, loadSizes, minSizeFor, remember, type SizeMemory } from '../shared/resize';
 import { findScreen } from '../shared/tree';
 
-const SIZE_KEY = 'ui-size';
+const LEGACY_SIZE_KEY = 'ui-size'; // v2: Float size only
+const SIZES_KEY = 'ui-sizes'; // SizeMemory: one size per placement
 const POS_KEY = 'ui-pos';
 const PLACEMENT_KEY = 'ui-placement'; // PlacementState: mode + saved Float geometry
 
@@ -60,6 +62,10 @@ export class WindowManager {
   follow = true;
   offset: Offset = { dx: 0, dy: 0 };
   view?: SnapView;
+  /** Sizes the user dragged each placement to (Snap's is a cap). */
+  sizes: SizeMemory = {};
+  /** Snap: Snags/Settings column open. */
+  private side = false;
   private snappedFrame = '';
   /** windowSpace position right after we placed the window; a change means the user moved it. */
   private expectedWindow?: Pos;
@@ -81,11 +87,18 @@ export class WindowManager {
 
   /** Reads saved size/position/placement; returns showUI options. */
   async load(): Promise<{ width: number; height: number; position?: Pos }> {
-    const [size, pos, placement] = await Promise.all([
-      figma.clientStorage.getAsync(SIZE_KEY) as Promise<{ width: number; height: number } | undefined>,
+    const [sizes, legacy, pos, placement] = await Promise.all([
+      figma.clientStorage.getAsync(SIZES_KEY),
+      figma.clientStorage.getAsync(LEGACY_SIZE_KEY),
       figma.clientStorage.getAsync(POS_KEY) as Promise<Pos | undefined>,
       figma.clientStorage.getAsync(PLACEMENT_KEY) as Promise<PlacementState | undefined>,
     ]);
+    this.sizes = loadSizes(sizes, legacy);
+    if (legacy !== undefined) {
+      await figma.clientStorage.setAsync(SIZES_KEY, this.sizes);
+      await figma.clientStorage.deleteAsync(LEGACY_SIZE_KEY);
+    }
+    const size = this.sizes.float;
     // The window always opens in Float geometry; open() applies Dock/Snap afterwards.
     const f = placement?.mode !== 'float' && placement?.float ? placement.float : undefined;
     this.size = clampSize(f?.width ?? size?.width ?? DEFAULT_SIZE.width, f?.height ?? size?.height ?? DEFAULT_SIZE.height);
@@ -104,13 +117,67 @@ export class WindowManager {
     await figma.clientStorage.setAsync(PLACEMENT_KEY, this.state);
   }
 
-  /** Float resize from the grip. */
-  resize(width: number, height: number) {
-    const s = clampSize(width, height);
+  private saveSizes() {
+    figma.clientStorage.setAsync(SIZES_KEY, this.sizes);
+  }
+
+  /** Resize from the handles: remembered per placement. */
+  resize(width: number, height: number): WindowState {
+    const min = minSizeFor(this.state.mode);
+    const c = (v: number, lo: number) => Math.round(Math.min(4000, Math.max(lo, Number.isFinite(v) ? v : lo)));
+    const s = { width: c(width, min.width), height: c(height, min.height) };
     figma.ui.resize(s.width, s.height);
     this.size = s;
-    if (this.state.mode === 'float') figma.clientStorage.setAsync(SIZE_KEY, s);
-    else this.expectedWindow = readPos()?.window;
+    const mode = this.state.mode;
+    let message: string | undefined;
+    if (mode === 'snap' && this.view) {
+      // Keep the scale; panes clip and scroll. The remembered size caps later snaps (panes only).
+      this.view = resizeSnapView(this.view, s);
+      const sideW = this.view.side === 'beside' ? this.view.sideW : 0;
+      this.sizes = remember(this.sizes, 'snap', { width: s.width - sideW, height: s.height });
+      if (this.follow) {
+        this.follow = false;
+        this.pending = false;
+        message = 'Follow off — window resized';
+      }
+    } else {
+      this.sizes = remember(this.sizes, mode, s);
+    }
+    this.saveSizes();
+    if (mode !== 'float') this.expectedWindow = readPos()?.window;
+    return this.windowState(message);
+  }
+
+  /** Double-click on the grip: back to the default size for this placement. */
+  resetSize(): WindowState {
+    const mode = this.state.mode;
+    this.sizes = forget(this.sizes, mode);
+    this.saveSizes();
+    if (mode === 'snap') return this.snap();
+    if (mode === 'dock') return this.dock();
+    const s = clampSize(DEFAULT_SIZE.width, DEFAULT_SIZE.height);
+    figma.ui.resize(s.width, s.height);
+    this.size = s;
+    return this.windowState();
+  }
+
+  setSnapSide(open: boolean): WindowState {
+    if (this.side === open) return this.windowState();
+    this.side = open;
+    if (this.state.mode !== 'snap' || !this.frameRect) return this.windowState();
+    return this.snap(false, this.frameRect);
+  }
+
+  /** Dock right: remembered width (and height, when set and it fits), full height otherwise. */
+  private dock(): WindowState {
+    const mem = this.sizes.dock;
+    const r = dockRect(figma.viewport.bounds, figma.viewport.zoom, mem?.width);
+    const h = mem ? Math.min(mem.height, r.height) : r.height;
+    const s = clampSize(r.width, h);
+    figma.ui.resize(s.width, s.height);
+    this.size = s;
+    const message = moveTo(r) ? undefined : 'Resized to full height. This Figma version can’t move plugin windows — drag it to the right edge.';
+    return this.windowState(message);
   }
 
   setPlacement(mode: Placement): WindowState {
@@ -119,17 +186,15 @@ export class WindowManager {
     const { state, restore } = switchPlacement(this.state, mode, this.geometry());
     this.state = state;
     this.view = undefined;
-    let message: string | undefined;
+    let result = this.windowState();
     if (mode === 'float') {
-      if (restore) this.applyGeometry(restore);
+      // The saved Float geometry wins; a size dragged in Float since then is in sizes.float.
+      if (restore) this.applyGeometry({ ...restore, ...(this.sizes.float ?? {}) });
     } else {
-      const r = dockRect(figma.viewport.bounds, figma.viewport.zoom);
-      figma.ui.resize(r.width, r.height);
-      this.size = { width: r.width, height: r.height };
-      if (!moveTo(r)) message = 'Resized to full height. This Figma version can’t move plugin windows — drag it to the right edge.';
+      result = this.dock();
     }
     this.persist();
-    return this.windowState(message);
+    return result;
   }
 
   private applyGeometry(g: Geometry) {
@@ -137,7 +202,6 @@ export class WindowManager {
     figma.ui.resize(s.width, s.height);
     this.size = s;
     if (g.pos) moveTo(g.pos);
-    figma.clientStorage.setAsync(SIZE_KEY, s);
   }
 
   private fail(reason: keyof typeof SNAP_MESSAGES, frame?: Rect): WindowState {
@@ -153,11 +217,14 @@ export class WindowManager {
   }
 
   /** Snap the window over the selected screen. `entering` = switching into Snap now. */
-  snap(entering = false): WindowState {
-    const frame = selectedScreen() ?? (this.snappedFrame && !entering ? this.lastFrame() : null);
+  snap(entering = false, only?: Rect & { id: string }): WindowState {
+    const frame = only ?? selectedScreen() ?? (this.snappedFrame && !entering ? this.lastFrame() : null);
     if (!frame) return entering || this.state.mode !== 'snap' ? this.fail('no-selection') : this.windowState(SNAP_MESSAGES['no-selection']);
     if (!canReposition()) return this.fail('no-reposition');
-    const layout = snapLayout({ frame, viewport: figma.viewport.bounds, zoom: figma.viewport.zoom, offset: this.offset });
+    const layout = snapLayout({ frame, viewport: figma.viewport.bounds, zoom: figma.viewport.zoom, offset: this.offset,
+      side: this.side,
+      cap: this.sizes.snap as Size | undefined,
+    });
     if (!layout.ok) {
       if (this.state.mode === 'snap' && !entering) return this.windowState(SNAP_MESSAGES[layout.reason]); // keep the last snap while following
       return this.fail(layout.reason);

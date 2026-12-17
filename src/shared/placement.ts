@@ -18,8 +18,17 @@ export const PLACEMENTS: readonly Placement[] = ['float', 'dock', 'snap'];
  * "Fine-tune" nudge (`offset`) corrects them per machine.
  */
 export const CHROME_DEFAULT = { titleBar: 40, border: 1 };
-/** Height of the slim toolbar above the panes in Snap mode (px). */
-export const SNAP_TOOLBAR = 32;
+/**
+ * Height of Figma Snag's own header (two rows), the same in Float, Dock and Snap (px).
+ * In Snap it sits directly above the frame, so it is part of the offset.
+ */
+export const HEADER_H = 68;
+/** Width of the Snags / Settings column in Snap (px). */
+export const SIDE_W = 320;
+/** Snap window never gets narrower than this; extra width goes to the build pane (px). */
+export const SNAP_MIN_W = 320;
+/** Smallest pane height worth showing (px). */
+export const MIN_PANE_H = 120;
 /** The design pane must be at least this wide on screen to snap (px). */
 export const MIN_PANE = 120;
 /** The build pane keeps at least this width, even if the design pane is clipped (px). */
@@ -45,8 +54,16 @@ export interface SnapView {
   /** How much of the frame is clipped at the left/top (px at `scale`). */
   scrollX: number;
   scrollY: number;
-  toolbar: number;
+  /** The whole frame at `scale` (px), so a resize can grow the design pane back. */
+  fullW: number;
+  fullH: number;
+  /** Snags / Settings column: added beside the build pane, drawn over it, or closed. */
+  side: 'none' | 'beside' | 'overlay';
+  sideW: number;
+  header: number;
 }
+
+export type Size = { width: number; height: number };
 
 export type SnapResult =
   | { ok: true; window: Rect; view: SnapView; clamped: boolean }
@@ -71,15 +88,20 @@ export function snapLayout(input: {
   zoom: number;
   chrome?: Chrome;
   offset?: Offset;
+  /** Open the Snags / Settings column. */
+  side?: boolean;
+  /** Remembered Snap size (panes only): the window is at most this big. */
+  cap?: Size;
 }): SnapResult {
   const { frame, viewport: vp } = input;
   const z = input.zoom > 0 ? input.zoom : 1;
   const chrome = input.chrome ?? CHROME_DEFAULT;
   const off = input.offset ?? { dx: 0, dy: 0 };
-  // Distance from the window's outer top-left to the panes' top-left, in px.
+  // Distance from the window's outer top-left to the panes' top-left, in px:
+  // border on the left; Figma's title bar + our header on top.
   const left = chrome.border - off.dx;
   const titleH = chrome.titleBar - off.dy;
-  const top = titleH + SNAP_TOOLBAR;
+  const top = titleH + HEADER_H;
 
   const fw = frame.width * z, fh = frame.height * z;
   if (fw < MIN_PANE) return { ok: false, reason: 'too-small' };
@@ -92,11 +114,13 @@ export function snapLayout(input: {
   const x = Math.max(idealX, vp.x), y = Math.max(idealY, vp.y);
   const scrollX = (x - idealX) * z, scrollY = (y - idealY) * z;
 
-  const availW = (vr - x) * z - 2 * chrome.border;
-  const availH = (vb - y) * z - titleH - chrome.border;
+  const roomW = (vr - x) * z - 2 * chrome.border;
+  const roomH = (vb - y) * z - titleH - chrome.border;
+  const availW = input.cap ? Math.min(roomW, input.cap.width) : roomW;
+  const availH = input.cap ? Math.min(roomH, input.cap.height) : roomH;
   const designFull = fw - scrollX;
   const paneHFull = fh - scrollY;
-  if (designFull <= 0 || paneHFull <= 0 || availW < MIN_PANE + MIN_BUILD || availH < SNAP_TOOLBAR + 80) {
+  if (designFull <= 0 || paneHFull <= 0 || availW < MIN_PANE + MIN_BUILD || availH < HEADER_H + 80) {
     return { ok: false, reason: 'offscreen' };
   }
 
@@ -105,7 +129,10 @@ export function snapLayout(input: {
     buildW = Math.max(MIN_BUILD, availW - designW);
     designW = availW - buildW;
   }
-  const paneH = Math.min(paneHFull, availH - SNAP_TOOLBAR);
+  if (designW + buildW < SNAP_MIN_W) buildW = Math.min(SNAP_MIN_W, availW) - designW;
+  const panesW = designW + buildW;
+  const side: SnapView['side'] = !input.side ? 'none' : roomW - panesW >= SIDE_W ? 'beside' : 'overlay';
+  const paneH = Math.max(Math.min(paneHFull, availH - HEADER_H), Math.min(MIN_PANE_H, availH - HEADER_H));
   const r = (n: number) => Math.round(n);
   const view: SnapView = {
     frameId: frame.id ?? '',
@@ -115,10 +142,38 @@ export function snapLayout(input: {
     paneH: r(paneH),
     scrollX: r(scrollX),
     scrollY: r(scrollY),
-    toolbar: SNAP_TOOLBAR,
+    fullW: r(fw),
+    fullH: r(fh),
+    side,
+    sideW: side === 'none' ? 0 : side === 'beside' ? SIDE_W : Math.min(SIDE_W, r(panesW)),
+    header: HEADER_H,
   };
   const clamped = x !== idealX || y !== idealY || paneH < paneHFull || designW < designFull || buildW < designFull;
-  return { ok: true, window: { x, y, width: view.designW + view.buildW, height: view.paneH + SNAP_TOOLBAR }, view, clamped };
+  const width = view.designW + view.buildW + (side === 'beside' ? SIDE_W : 0);
+  return { ok: true, window: { x, y, width, height: view.paneH + HEADER_H }, view, clamped };
+}
+
+/**
+ * The user resized the Snap window: keep the scale and the design pane pinned to the
+ * frame (it clips and scrolls rather than shrinking). The build pane gives way first,
+ * down to MIN_BUILD; the side column turns into an overlay when there's no room beside.
+ */
+export function resizeSnapView(view: SnapView, size: Size): SnapView {
+  const W = Math.max(0, Math.round(size.width)), H = Math.max(0, Math.round(size.height));
+  let side = view.side;
+  const designMax = Math.max(0, view.fullW - view.scrollX);
+  if (side === 'beside' && W - SIDE_W < Math.min(view.designW, designMax) + MIN_BUILD) side = 'overlay';
+  const panesW = W - (side === 'beside' ? SIDE_W : 0);
+  const buildW = Math.min(panesW, Math.max(MIN_BUILD, panesW - designMax));
+  const designW = Math.max(0, panesW - buildW);
+  return {
+    ...view,
+    designW,
+    buildW: panesW - designW,
+    paneH: Math.max(0, H - view.header),
+    side,
+    sideW: side === 'none' ? 0 : side === 'beside' ? SIDE_W : Math.min(SIDE_W, panesW),
+  };
 }
 
 /** Did reposition land where asked? Compares in screen px. */

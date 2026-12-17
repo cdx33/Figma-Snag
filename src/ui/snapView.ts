@@ -1,23 +1,24 @@
-import type { SnapView } from '../shared/placement';
-import { PLATFORM_LABEL, type Platform } from '../shared/types';
-import { acceptScreenshotFile, chooseFile, drawRegion, isPicking, pickAt, setPlatform } from './compare';
-import { clear, h, MOD, segmented } from './dom';
+import { SIDE_W, type SnapView } from '../shared/placement';
+import { PLATFORM_LABEL } from '../shared/types';
+import { acceptScreenshotFile, chooseFile, drawRegion, isPicking, pickAt } from './compare';
+import { clear, ensureChildren, h, MOD } from './dom';
 import { saveDefaults } from './prefs';
-import { applyWindowState, placementControl } from './placementUi';
+import { applyWindowState } from './placementUi';
 import { call } from './rpc';
 import { changed, state } from './state';
 
 /**
- * Snap to screen: a 32 px toolbar, then the design pane exactly over the frame on the
- * canvas (same scale), and the build pane right of it at the same scale and scroll.
+ * Snap to screen (below the shared header): the design pane exactly over the frame on the
+ * canvas (same scale), the build pane right of it at the same scale and scroll, and an
+ * optional Snags/Settings column — beside the build pane, or over it when there's no room.
  */
 const root = h('div', { class: 'snapview' });
-const toolbar = h('div', { class: 'snap-toolbar' });
 const panes = h('div', { class: 'snap-panes' });
 const designPane = h('div', { class: 'snap-pane design' });
 const buildPane = h('div', { class: 'snap-pane build' });
+const side = h('aside', { class: 'snap-side' });
 panes.append(designPane, buildPane);
-root.append(toolbar, panes);
+root.append(panes);
 
 /** Extra scroll from the mouse wheel, on top of the clipping offset from the main thread. */
 let user = { x: 0, y: 0 };
@@ -25,7 +26,7 @@ let lastViewSig = '';
 
 function scroll(v: SnapView) {
   const f = state.frame!;
-  const maxX = Math.max(0, f.width * v.scale - v.designW), maxY = Math.max(0, f.height * v.scale - v.paneH);
+  const maxX = Math.max(0, f.width * v.scale - Math.max(1, v.designW)), maxY = Math.max(0, f.height * v.scale - v.paneH);
   const x = Math.min(maxX, Math.max(0, v.scrollX + user.x)), y = Math.min(maxY, Math.max(0, v.scrollY + user.y));
   return { x, y };
 }
@@ -121,21 +122,14 @@ function tunePopover() {
       h('button', { class: 'primary', onclick: () => { tuning = false; changed(); } }, 'Done')));
 }
 
-function renderToolbar(onAdd: () => void) {
-  const w = state.init!.window;
-  clear(toolbar,
-    placementControl(true),
-    h('label', { class: 'snap-follow', title: 'Re-snap when you pan or zoom the canvas (stops if you move the window)' },
-      h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: w.follow, onchange: async (e: Event) => applyWindowState(await call('setFollow', (e.target as HTMLInputElement).checked)) }),
-      h('span', { class: 'label' }, 'Follow')),
-    h('button', { class: 'ghost icon', title: 'Re-snap to the selected screen', 'aria-label': 'Re-snap', onclick: async () => applyWindowState(await call('resnap')) }, '↻'),
-    h('button', { class: tuning ? 'ghost icon on' : 'ghost icon', title: 'Fine-tune the alignment (one-time, per computer)', 'aria-label': 'Fine-tune', onclick: () => { tuning = !tuning; changed(); } }, '◎'),
-    h('span', { class: 'grow' }),
-    segmented<Platform>([{ value: 'ios', label: 'iOS' }, { value: 'android', label: 'And.', title: 'Android' }], state.platform, setPlatform, 'Screenshot platform'),
-    h('button', { class: 'primary snap-add', disabled: !state.element, onclick: onAdd, title: state.element ? 'Add snag (N)' : 'Select a layer first' }, '+ Snag'));
+export const isTuning = () => tuning;
+export function toggleTuning() {
+  tuning = !tuning;
+  changed();
 }
 
-export function renderSnapView(onAdd: () => void): HTMLElement {
+/** `sideContent`: the Snags/Settings column, or null when closed. */
+export function renderSnapView(sideContent: HTMLElement[] | null): HTMLElement {
   const v = state.init?.window.view;
   if (!v) return root;
   const sig = `${v.frameId}|${v.scale}|${v.scrollX}|${v.scrollY}`;
@@ -143,8 +137,16 @@ export function renderSnapView(onAdd: () => void): HTMLElement {
     lastViewSig = sig;
     user = { x: 0, y: 0 };
   }
-  renderToolbar(onAdd);
   drawPanes(v);
+  if (sideContent) {
+    // Until the main thread answers setSnapSide the column overlays the build pane.
+    const mode = v.side === 'none' ? 'overlay' : v.side;
+    side.className = `snap-side ${mode}`;
+    side.style.width = `${v.sideW || Math.min(SIDE_W, v.designW + v.buildW)}px`;
+    side.style.height = `${v.paneH}px`;
+    ensureChildren(side, sideContent);
+    if (side.parentNode !== root) root.append(side);
+  } else side.remove();
   const pop = root.querySelector('.tune-pop');
   if (tuning) {
     const next = tunePopover();

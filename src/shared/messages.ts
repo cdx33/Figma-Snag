@@ -66,8 +66,15 @@ export interface Rpc {
   selectNode(nodeId: string): void;
   countSnags(mode: StorageMode): number;
   setStorageMode(mode: StorageMode, move: boolean): { moved: number };
-  /** Resizes (clamped to 320×480) and remembers the size. */
-  resize(width: number, height: number): void;
+  /**
+   * Resizes (clamped to 320×480) and remembers the size for the current placement.
+   * In Snap this turns Follow off and returns the recomputed panes.
+   */
+  resize(width: number, height: number): WindowState;
+  /** Forgets the current placement's size and applies its default. */
+  resetSize(): WindowState;
+  /** Snap: the Snags/Settings column opened or closed; widens the window when there's room. */
+  setSnapSide(open: boolean): WindowState;
   /** Float · Dock right · Snap to screen. Returns the placement actually applied. */
   setPlacement(mode: Placement): WindowState;
   setFollow(on: boolean): WindowState;

@@ -1,17 +1,18 @@
-import { TOKEN_SCOPE } from '../shared/comment';
-import type { StorageMode } from '../shared/types';
+import type { AfterSave, DefaultPlatform } from '../shared/settings';
+import type { Severity, StorageMode } from '../shared/types';
 import { syncCompareData } from './compare';
-import { clear, h, toast } from './dom';
+import { clear, h, segmented, toast, toggle } from './dom';
+import { saveDefaults } from './prefs';
 import { call } from './rpc';
 import { shotListView } from './shotList';
+import { severityOptions } from './snagForm';
 import { reloadSnags } from './snags';
 import { changed, state } from './state';
+import { tokenCard } from './tokenCard';
 
 const MODE_LABEL: Record<StorageMode, string> = { local: 'This computer', file: 'Hidden in the Figma file' };
 
-const root = h('div', { class: 'panel' });
 let pendingMode: { mode: StorageMode; count: number } | null = null;
-let tokenDraft = '';
 
 async function switchMode(mode: StorageMode, move: boolean) {
   try {
@@ -36,70 +37,84 @@ async function chooseMode(mode: StorageMode) {
   }
 }
 
-export function renderSettings(): HTMLElement {
-  const init = state.init;
-  if (!init) return root;
-  const mode = init.storageMode;
-  const radio = (m: StorageMode, desc: string) => h('label', { style: 'align-items:flex-start' },
+// Persistent sections: only their contents are rebuilt, so the token field keeps focus.
+const root = h('div', { class: 'panel settings' });
+const defaultsSec = h('section', { class: 'section' });
+const commentsSec = h('section', { class: 'section' });
+const storageSec = h('section', { class: 'section' });
+const footer = h('div', { class: 'muted small' });
+root.append(defaultsSec, commentsSec, storageSec, footer);
+
+let card: HTMLElement | null = null;
+let cardHasToken: boolean | null = null;
+let shots: HTMLElement | null = null;
+
+function formRow(label: string, control: Node, hint?: string) {
+  return h('div', { class: 'form-row' }, h('span', { class: 'muted', title: hint }, label), control);
+}
+
+function renderDefaults() {
+  const d = state.defaults;
+  const noKey = !state.init?.fileKey;
+  clear(defaultsSec,
+    h('h4', {}, 'Defaults'),
+    h('div', { class: 'muted small' }, 'Used for every new snag, so you don’t pick them each time.'),
+    toggle(h('span', {}, 'Post every snag as a Figma comment',
+      d.postComments && !state.hasToken && !noKey ? h('div', { class: 'small warn' }, 'Connect Figma below to post comments.') : null,
+      noKey ? h('div', { class: 'small muted' }, 'Not available in this file (no file key).') : null),
+    d.postComments, (on) => saveDefaults({ postComments: on })),
+    formRow('Platform', segmented<DefaultPlatform>([
+      { value: 'ios', label: 'iOS' },
+      { value: 'android', label: 'Android' },
+      { value: 'both', label: 'Both' },
+      { value: 'last', label: 'Last used', title: 'The platform you picked last time' },
+    ], d.platform, (p) => saveDefaults({ platform: p }), 'Default platform')),
+    formRow('Severity', segmented<Severity>(severityOptions(), d.severity, (s) => saveDefaults({ severity: s }), 'Default severity')),
+    toggle(h('span', {}, 'Attach expected spec automatically', h('div', { class: 'small muted' }, 'Adds the design values as “Expected”.')),
+      d.attachExpected, (on) => saveDefaults({ attachExpected: on })),
+    formRow('After saving', segmented<AfterSave>([
+      { value: 'stay', label: 'Stay on element', title: 'Keep the form open for another snag on the same element' },
+      { value: 'close', label: 'Close form' },
+    ], d.afterSave, (a) => saveDefaults({ afterSave: a }), 'After saving')));
+}
+
+function renderComments() {
+  if (!card || cardHasToken !== state.hasToken) {
+    card = tokenCard();
+    cardHasToken = state.hasToken;
+    clear(commentsSec, h('h4', {}, 'Figma comments'), card);
+  }
+}
+
+function renderStorage() {
+  const mode = state.init!.storageMode;
+  const radio = (m: StorageMode, desc: string) => h('label', { class: 'radio' },
     h('input', { type: 'radio', name: 'storage', checked: mode === m, onchange: () => chooseMode(m) }),
     h('div', {}, h('div', {}, MODE_LABEL[m]), h('div', { class: 'muted small' }, desc)));
-
-  clear(root,
-    h('div', { class: 'card' },
-      h('b', {}, 'Where snags are stored'),
-      radio('local', 'Plugin storage on this computer, per Figma file. Only you see them.'),
-      radio('file', 'Saved invisibly in this Figma file (plugin data). Anyone who opens the file with Figma Snag sees them.'),
-      pendingMode ? h('div', { class: 'field' },
-        h('div', {}, `Move ${pendingMode.count} existing snag${pendingMode.count === 1 ? '' : 's'} from ${MODE_LABEL[mode].toLowerCase()} to ${MODE_LABEL[pendingMode.mode].toLowerCase()}?`),
-        h('div', { class: 'row' },
-          h('button', { class: 'primary', onclick: () => switchMode(pendingMode!.mode, true) }, 'Move snags'),
-          h('button', { onclick: () => switchMode(pendingMode!.mode, false), title: 'Existing snags stay where they are and reappear if you switch back' }, 'Switch without moving'),
-          h('button', { class: 'ghost', onclick: () => { pendingMode = null; changed(); } }, 'Cancel'))) : null,
-      h('div', { class: 'muted small' }, 'Build screenshots always stay on this computer.')),
-
-    h('div', { class: 'card' },
-      h('b', {}, 'Figma comments (optional)'),
-      init.fileKey ? null : h('div', { class: 'warn small' }, 'This file has no file key (unsaved or a local draft), so comments and node links are unavailable.'),
-      h('div', { class: 'muted small' }, `To post snags as comments, create a personal access token in Figma → Settings → Security → Personal access tokens with the scope ${TOKEN_SCOPE}. It is stored only in plugin storage on this computer, never in the file.`),
+  if (!shots) shots = shotListView(() => syncCompareData(true), { compact: true });
+  clear(storageSec,
+    h('h4', {}, 'Storage'),
+    radio('local', 'Plugin storage on this computer, per file. Only you see them.'),
+    radio('file', 'Invisible plugin data in this file. Anyone who opens it with Figma Snag sees them.'),
+    pendingMode ? h('div', { class: 'banner' }, h('div', { class: 'field grow' },
+      h('div', {}, `Move ${pendingMode.count} existing snag${pendingMode.count === 1 ? '' : 's'} to ${MODE_LABEL[pendingMode.mode].toLowerCase()}?`),
       h('div', { class: 'row' },
-        h('input', {
-          type: 'password', class: 'grow', style: 'width:auto', placeholder: state.hasToken ? 'Token saved — paste to replace' : 'figd_…',
-          autocomplete: 'off', value: tokenDraft,
-          oninput: (e: Event) => { tokenDraft = (e.target as HTMLInputElement).value; },
-        }),
-        h('button', {
-          onclick: async () => {
-            const t = tokenDraft.trim();
-            if (!t) return toast('Paste a token first.', true);
-            await call('kvSet', 'token', t);
-            tokenDraft = '';
-            state.hasToken = true;
-            toast('Token saved');
-            changed();
-          },
-        }, 'Save'),
-        state.hasToken ? h('button', {
-          class: 'danger',
-          onclick: async () => {
-            await call('kvDelete', 'token');
-            state.hasToken = false;
-            toast('Token removed');
-            changed();
-          },
-        }, 'Remove') : null),
-      h('div', { class: 'small ' + (state.hasToken ? 'ok' : 'muted') }, state.hasToken ? 'Token saved on this computer.' : 'No token saved.')),
+        h('button', { class: 'primary', onclick: () => switchMode(pendingMode!.mode, true) }, 'Move snags'),
+        h('button', { onclick: () => switchMode(pendingMode!.mode, false), title: 'Existing snags stay where they are and reappear if you switch back' }, 'Switch without moving'),
+        h('button', { class: 'ghost', onclick: () => { pendingMode = null; changed(); } }, 'Cancel')))) : null,
+    h('div', { class: 'field' }, h('span', {}, 'Build screenshots (always on this computer)'), shots));
+}
 
-    h('div', { class: 'card' },
-      h('b', {}, 'Build screenshots on this computer'),
-      shotListView(() => syncCompareData(true))),
-
-    h('div', { class: 'card' },
-      h('b', {}, 'Shortcuts (Compare)'),
-      h('div', { class: 'kv', style: 'grid-template-columns:auto 1fr' },
-        [['← ↑ → ↓', 'Move screenshot 1 px (Shift: 10 px)'], ['+ / −', 'Scale screenshot'], ['F', 'Fit width'], ['S', 'Skip status bar'],
-          ['1 / 2 / 3', 'Side by side / Overlay / Difference'], ['N', 'Add snag'], ['Esc', 'Cancel colour pick / close']]
-          .flatMap(([k, v]) => [h('div', {}, h('kbd', {}, k)), h('div', { class: 'muted' }, v)]))),
-    h('div', { class: 'muted small' }, `Figma Snag · file: ${init.fileName}`),
-  );
+export function renderSettings(): HTMLElement {
+  if (!state.init) return root;
+  renderDefaults();
+  renderComments();
+  renderStorage();
+  footer.textContent = `Figma Snag · ${state.init.fileName}`;
   return root;
+}
+
+/** Called when Settings opens, so the screenshot list is fresh. */
+export function refreshSettings() {
+  shots = null;
 }

@@ -22,6 +22,13 @@ export interface InitData {
   fileName: string;
   userName: string;
   storageMode: StorageMode;
+  window: WindowState;
+}
+
+export interface WindowState {
+  docked: boolean;
+  /** figma.ui.reposition is available, so Dock can move the window. */
+  canReposition: boolean;
 }
 
 export interface FrameImage {
@@ -51,7 +58,13 @@ export interface Rpc {
   selectNode(nodeId: string): void;
   countSnags(mode: StorageMode): number;
   setStorageMode(mode: StorageMode, move: boolean): { moved: number };
+  /** Resizes (clamped to 320×480) and remembers the size. */
   resize(width: number, height: number): void;
+  /** Resizes to ~380 × viewport height at the right edge (moves only if reposition exists). */
+  dock(): { repositioned: boolean };
+  /** Restores the size and position from before docking. */
+  float(): void;
+  openExternal(url: string): void;
   notify(message: string, error?: boolean): void;
 }
 

@@ -26,9 +26,9 @@ describe('data.json', () => {
     expect(data.counts).toEqual({ total: 3, open: 2, resolved: 1 });
     expect(data.screens.map((s) => [s.name, s.snagIds])).toEqual([['Home', ['SNAG-3']], ['Login', ['SNAG-2', 'SNAG-1']]]);
     const s2 = data.snags.find((s) => s.id === 'SNAG-2')!;
-    expect(Object.keys(s2).sort()).toEqual(['author', 'box', 'createdAt', 'description', 'element', 'expected', 'id', 'image', 'measured', 'platform', 'screen', 'severity', 'status', 'updatedAt'].sort());
+    expect(Object.keys(s2).sort()).toEqual(['author', 'box', 'createdAt', 'description', 'element', 'expected', 'id', 'image', 'measured', 'platform', 'screen', 'severity', 'severityLabel', 'status', 'updatedAt'].sort());
     expect(s2).toMatchObject({
-      severity: 'P1', platform: 'android', status: 'open', description: 'Label is too light',
+      severity: 'P1', severityLabel: 'Broken (P1)', platform: 'android', status: 'open', description: 'Label is too light',
       expected: 'Inter Semi Bold 17/22', measured: { hex: '#55555A', deltaE: 18.4 }, image: 'images/SNAG-2.png',
       screen: { link: 'https://www.figma.com/design/KEY123/?node-id=1-2' },
       element: { path: 'Login › Form › Sign in › Label', type: 'TEXT', nodeId: '1:20', link: 'https://www.figma.com/design/KEY123/?node-id=1-20', spec: { kind: 'text' } },
@@ -48,7 +48,7 @@ describe('snags.md', () => {
   });
   it('lists element, description, expected, measured, platform, status and link', () => {
     const block = md.slice(md.indexOf('### SNAG-2'), md.indexOf('### SNAG-1'));
-    expect(block).toContain('### SNAG-2 · P1 · Android · open');
+    expect(block).toContain('### SNAG-2 · Broken (P1) · Android · open');
     expect(block).toContain('Label is too light');
     expect(block).toContain('- Element: Login › Form › Sign in › Label (TEXT), node `1:20`');
     expect(block).toContain('- Figma: https://www.figma.com/design/KEY123/?node-id=1-20');
@@ -56,7 +56,7 @@ describe('snags.md', () => {
     expect(block).toContain('- Measured: #55555A (ΔE 18.4)');
     expect(block).toContain('- Platform: Android');
     expect(block).toContain('- Status: open');
-    expect(md).toContain('### SNAG-3 · P2 · iOS + Android · resolved');
+    expect(md).toContain('### SNAG-3 · Off-design (P2) · iOS + Android · resolved');
   });
 });
 

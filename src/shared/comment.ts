@@ -1,7 +1,10 @@
+import { severityLabel } from './severity';
 import { PLATFORM_LABEL, type Snag } from './types';
 
 export const FIGMA_API = 'https://api.figma.com';
 export const TOKEN_SCOPE = 'file_comments:write';
+/** Optional: lets the token test show who the token belongs to. */
+export const USER_SCOPE = 'current_user:read';
 
 export function measuredText(m: NonNullable<Snag['measured']>): string {
   if (m.deltaE === undefined) return m.hex;
@@ -10,7 +13,7 @@ export function measuredText(m: NonNullable<Snag['measured']>): string {
 
 export function formatCommentMessage(snag: Snag): string {
   const lines = [
-    `[${snag.id} · ${snag.severity} · ${PLATFORM_LABEL[snag.platform]}] ${snag.text}`,
+    `[${snag.id} · ${severityLabel(snag.severity)} · ${PLATFORM_LABEL[snag.platform]}] ${snag.text}`,
     `Element: ${snag.element.path} (${snag.element.type})`,
   ];
   if (snag.expected) lines.push(`Expected: ${snag.expected}`);
@@ -54,16 +57,23 @@ export function commentPrecheck(fileKey: string | undefined, token: string | und
 }
 
 /** Turns an HTTP failure into something a person can act on. status 0 = network error. */
+export function errorDetail(body = ''): string {
+  try {
+    const j = JSON.parse(body);
+    return String(j.err ?? j.message ?? '');
+  } catch {
+    return body.slice(0, 200);
+  }
+}
+
+export const NETWORK_ERROR = 'Couldn’t reach api.figma.com — no connection, or a VPN, proxy or browser policy blocked the request (CORS). Check your connection and try again.';
+
 export function commentErrorMessage(status: number, body = ''): string {
-  const detail = (() => {
-    try {
-      const j = JSON.parse(body);
-      return String(j.err ?? j.message ?? '');
-    } catch {
-      return body.slice(0, 200);
-    }
-  })();
-  if (status === 0) return 'Couldn’t reach api.figma.com. Check your connection and try again.';
+  const detail = errorDetail(body);
+  if (status === 0) return NETWORK_ERROR;
+  if (status === 403 && /scope/i.test(detail)) {
+    return `Your token is missing the “Comments: write” scope (${TOKEN_SCOPE}). Create a new token with that scope in Settings.`;
+  }
   if (status === 401 || (status === 403 && /invalid token|token expired/i.test(detail))) {
     return `Your Figma token was rejected (invalid or expired). Create a new token with the ${TOKEN_SCOPE} scope and save it in Settings.`;
   }

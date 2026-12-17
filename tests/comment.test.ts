@@ -5,7 +5,7 @@ import { makeSnag } from './helpers';
 describe('comment message', () => {
   it('has the header and element line', () => {
     expect(formatCommentMessage(makeSnag())).toBe(
-      '[SNAG-1 · P2 · Android] Label is too light\nElement: Login › Form › Sign in › Label (TEXT)',
+      '[SNAG-1 · Off-design (P2) · Android] Label is too light\nElement: Login › Form › Sign in › Label (TEXT)',
     );
   });
 
@@ -16,7 +16,7 @@ describe('comment message', () => {
       measured: { hex: '#55555A', deltaE: 18.4, against: '#1C1C1E' },
     }));
     expect(msg).toBe([
-      '[SNAG-7 · P1 · iOS + Android] Label is too light',
+      '[SNAG-7 · Broken (P1) · iOS + Android] Label is too light',
       'Element: Login › Form › Sign in › Label (TEXT)',
       'Expected: Inter Semi Bold 17/22, #1C1C1E',
       'Measured: #55555A (ΔE 18.4)',
@@ -51,8 +51,9 @@ describe('comment errors', () => {
     expect(commentErrorMessage(403, '{"status":403,"err":"Invalid token"}')).toMatch(/rejected \(invalid or expired\)/);
     expect(commentErrorMessage(401)).toMatch(/rejected/);
     expect(commentErrorMessage(403, '{"err":"Forbidden"}')).toMatch(/No permission to comment/);
+    expect(commentErrorMessage(403, '{"err":"Invalid scope(s): file_comments:write"}')).toMatch(/missing the “Comments: write” scope/);
     expect(commentErrorMessage(404)).toMatch(/doesn’t have access/);
-    expect(commentErrorMessage(0)).toMatch(/Couldn’t reach api.figma.com/);
+    expect(commentErrorMessage(0)).toMatch(/Couldn’t reach api.figma.com.*CORS/);
     expect(commentErrorMessage(429)).toMatch(/rate-limiting/);
     expect(commentErrorMessage(500, '{"err":"boom"}')).toBe('Figma returned 500: boom.');
   });

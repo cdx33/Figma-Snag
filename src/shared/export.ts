@@ -1,4 +1,5 @@
 import { measuredText } from './comment';
+import { severityLabel } from './severity';
 import { specLine } from './spec';
 import { PLATFORM_LABEL, type Snag } from './types';
 
@@ -54,6 +55,7 @@ export function buildDataJson(snags: readonly Snag[], ctx: ExportContext) {
       id: s.id,
       status: s.status,
       severity: s.severity,
+      severityLabel: severityLabel(s.severity),
       platform: s.platform,
       description: s.text,
       screen: { name: s.screen.name, nodeId: s.screen.nodeId, link: link(s.screen.nodeId) },
@@ -77,7 +79,7 @@ export function buildSnagsMarkdown(snags: readonly Snag[], ctx: ExportContext): 
     const screenLink = figmaNodeLink(ctx.fileKey, g.nodeId);
     out.push(`## ${g.name}`, '', `Screen node: \`${g.nodeId}\`${screenLink ? ` — ${screenLink}` : ''}`, '');
     for (const s of g.snags) {
-      out.push(`### ${s.id} · ${s.severity} · ${PLATFORM_LABEL[s.platform]} · ${s.status}`, '');
+      out.push(`### ${s.id} · ${severityLabel(s.severity)} · ${PLATFORM_LABEL[s.platform]} · ${s.status}`, '');
       out.push(s.text, '');
       const link = figmaNodeLink(ctx.fileKey, s.element.nodeId);
       out.push(`- Element: ${s.element.path} (${s.element.type}), node \`${s.element.nodeId}\``);
@@ -110,7 +112,7 @@ Design QA findings ("snags") recorded against the Figma file "${ctx.fileName}"${
 ## Fields
 
 - \`id\` — \`SNAG-n\`, numbered per Figma file. Numbers are never reused.
-- \`severity\` — \`P1\` blocks release or breaks a flow; \`P2\` clearly visible deviation; \`P3\` minor polish.
+- \`severity\` — \`P1\` Broken: doesn't work or shows the wrong content; \`P2\` Off-design: visibly different from Figma; \`P3\` Polish: a small detail. \`severityLabel\` is the readable form, e.g. "Broken (P1)".
 - \`platform\` — \`ios\`, \`android\` or \`both\`: where the problem was seen.
 - \`status\` — \`open\` (still to fix) or \`resolved\`.
 - \`description\` — the reviewer's description of the problem.

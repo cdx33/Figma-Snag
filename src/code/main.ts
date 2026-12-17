@@ -1,10 +1,20 @@
+import { clampSize, DEFAULT_SIZE, dockRect, isInside } from '../shared/layout';
 import type { ElementInfo, FrameImage, FrameInfo, InitData, MainEvent, Rpc, RpcReply, RpcRequest } from '../shared/messages';
 import { extractSpec, type NameResolver, type SpecNode } from '../shared/spec';
 import { FileBackend, LocalBackend, SnagStore, fileHasSnags, migrateSnags, resolveStorageMode, type SnagBackend } from '../shared/store';
 import { findScreen, pathFrom } from '../shared/tree';
 import type { StorageMode } from '../shared/types';
 
-const DEFAULT_SIZE = { width: 360, height: 620 };
+const SIZE_KEY = 'ui-size';
+const POS_KEY = 'ui-pos';
+const DOCK_KEY = 'ui-dock'; // { docked: true, float: { width, height, pos? } } while docked
+
+type Size = { width: number; height: number };
+type Pos = { x: number; y: number };
+interface DockState {
+  docked: boolean;
+  float?: Size & { pos?: Pos };
+}
 
 const fileKey: string | undefined = figma.fileKey || undefined;
 const storageKey = fileKey ?? `local:${figma.root.name}`;
@@ -144,6 +154,49 @@ function watchPage() {
   watchedPage.on('nodechange', onNodeChange);
 }
 
+// ---------- window: size, position, dock ----------
+
+let currentSize: Size = DEFAULT_SIZE;
+let dockState: DockState = { docked: false };
+
+const canReposition = () => typeof figma.ui.reposition === 'function';
+
+function readPos(): Pos | undefined {
+  try {
+    return typeof figma.ui.getPosition === 'function' ? figma.ui.getPosition().canvasSpace : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Tall window at the right edge of the visible canvas. Returns false if it couldn't move. */
+function applyDock(): boolean {
+  const r = dockRect(figma.viewport.bounds, figma.viewport.zoom);
+  figma.ui.resize(r.width, r.height);
+  currentSize = { width: r.width, height: r.height };
+  if (!canReposition()) return false;
+  try {
+    figma.ui.reposition(r.x, r.y);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** There is no "window moved" event, so check the position every few seconds. */
+let lastPos = '';
+function watchPosition() {
+  if (typeof figma.ui.getPosition !== 'function') return;
+  setInterval(() => {
+    const p = readPos();
+    if (!p || dockState.docked) return;
+    const sig = `${Math.round(p.x)},${Math.round(p.y)}`;
+    if (sig === lastPos) return;
+    lastPos = sig;
+    figma.clientStorage.setAsync(POS_KEY, { x: p.x, y: p.y });
+  }, 3000);
+}
+
 // ---------- rpc ----------
 
 const rpc: { [K in keyof Rpc]: (...args: Parameters<Rpc[K]>) => Promise<ReturnType<Rpc[K]>> | ReturnType<Rpc[K]> } = {
@@ -180,9 +233,34 @@ const rpc: { [K in keyof Rpc]: (...args: Parameters<Rpc[K]>) => Promise<ReturnTy
     return { moved };
   },
   resize(width, height) {
-    const w = Math.max(320, Math.round(width)), h = Math.max(480, Math.round(height));
-    figma.ui.resize(w, h);
-    figma.clientStorage.setAsync('ui-size', { width: w, height: h });
+    const size = clampSize(width, height);
+    figma.ui.resize(size.width, size.height);
+    currentSize = size;
+    figma.clientStorage.setAsync(SIZE_KEY, size);
+  },
+  async dock() {
+    if (!dockState.docked) {
+      dockState = { docked: true, float: { ...currentSize, pos: readPos() } };
+    }
+    const repositioned = applyDock();
+    await figma.clientStorage.setAsync(DOCK_KEY, dockState);
+    initData.window.docked = true;
+    return { repositioned };
+  },
+  async float() {
+    const f = dockState.float;
+    dockState = { docked: false };
+    const size = clampSize(f?.width ?? DEFAULT_SIZE.width, f?.height ?? DEFAULT_SIZE.height);
+    figma.ui.resize(size.width, size.height);
+    currentSize = size;
+    if (f?.pos && canReposition()) figma.ui.reposition(f.pos.x, f.pos.y);
+    initData.window.docked = false;
+    await figma.clientStorage.setAsync(DOCK_KEY, dockState);
+    await figma.clientStorage.setAsync(SIZE_KEY, size);
+  },
+  openExternal(url) {
+    if (!/^https:\/\/(www\.)?figma\.com\//.test(url)) throw new Error('Only figma.com links can be opened.');
+    figma.openExternal(url);
   },
   notify: (message, error) => {
     figma.notify(message, { error: !!error });
@@ -208,9 +286,21 @@ let initData: InitData;
 async function start() {
   const mode = await loadStorageMode();
   store = new SnagStore(backendFor(mode));
-  initData = { fileKey, storageKey, fileName: figma.root.name, userName: figma.currentUser?.name ?? 'Unknown', storageMode: mode };
-  const size = ((await figma.clientStorage.getAsync('ui-size')) as typeof DEFAULT_SIZE | undefined) ?? DEFAULT_SIZE;
-  figma.showUI(__html__, { width: size.width, height: size.height, themeColors: true, title: 'Figma Snag' });
+  const [savedSize, savedPos, savedDock] = await Promise.all([
+    figma.clientStorage.getAsync(SIZE_KEY) as Promise<Size | undefined>,
+    figma.clientStorage.getAsync(POS_KEY) as Promise<Pos | undefined>,
+    figma.clientStorage.getAsync(DOCK_KEY) as Promise<DockState | undefined>,
+  ]);
+  dockState = savedDock?.docked ? savedDock : { docked: false };
+  currentSize = clampSize(savedSize?.width ?? DEFAULT_SIZE.width, savedSize?.height ?? DEFAULT_SIZE.height);
+  initData = {
+    fileKey, storageKey, fileName: figma.root.name, userName: figma.currentUser?.name ?? 'Unknown', storageMode: mode,
+    window: { docked: dockState.docked, canReposition: canReposition() },
+  };
+  const position = savedPos && isInside(savedPos, figma.viewport.bounds) ? savedPos : undefined;
+  figma.showUI(__html__, { width: currentSize.width, height: currentSize.height, position, themeColors: true, title: 'Figma Snag' });
+  if (dockState.docked) applyDock();
+  watchPosition();
   watchPage();
   figma.on('currentpagechange', () => {
     watchPage();

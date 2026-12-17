@@ -1,3 +1,4 @@
+import { normalizeSeverity } from './severity';
 import { compareSnagIds, nextSnagId, snagNumber } from './snagIds';
 import type { NewSnag, Snag, SnagPatch, StorageMode } from './types';
 
@@ -24,6 +25,20 @@ export interface SnagBackend {
   setCounter(n: number): Promise<void>;
 }
 
+/**
+ * Read-time migration for snags written by older versions or edited by hand:
+ * severity words/aliases become P1–P3, a missing platform becomes 'both', a missing status 'open'.
+ * Stored values are left as they are until the snag is next saved.
+ */
+export function normalizeSnag(raw: Snag): Snag {
+  const s = { ...raw };
+  s.severity = normalizeSeverity(raw.severity);
+  if (s.platform !== 'ios' && s.platform !== 'android' && s.platform !== 'both') s.platform = 'both';
+  if (s.status !== 'open' && s.status !== 'resolved') s.status = 'open';
+  if (typeof s.text !== 'string') s.text = String(s.text ?? '');
+  return s;
+}
+
 interface LocalBlob {
   v: 1;
   counter: number;
@@ -45,7 +60,7 @@ export class LocalBackend implements SnagBackend {
     return this.kv.setAsync(this.key, b);
   }
   async list() {
-    return (await this.read()).snags;
+    return (await this.read()).snags.map(normalizeSnag);
   }
   async put(snag: Snag) {
     const b = await this.read();
@@ -86,7 +101,7 @@ export class FileBackend implements SnagBackend {
       const raw = this.root.getPluginData(k);
       if (!raw) continue;
       try {
-        out.push(JSON.parse(raw) as Snag);
+        out.push(normalizeSnag(JSON.parse(raw) as Snag));
       } catch {
         // ignore a corrupt entry rather than losing the whole list
       }

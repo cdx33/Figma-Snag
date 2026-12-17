@@ -1,12 +1,15 @@
 import { measuredText } from '../shared/comment';
-import { estimateExportBytes } from '../shared/export';
+import { estimateExportBytes, figmaNodeLink } from '../shared/export';
 import { bytesLabel } from '../shared/format';
+import { elementName } from '../shared/layout';
+import { SEVERITY, SEVERITIES } from '../shared/severity';
 import { PLATFORM_LABEL, type Snag } from '../shared/types';
-import { clear, h, toast } from './dom';
+import { postWithToasts } from './comments';
+import { clear, copyText, h, modal, toast, toggle } from './dom';
 import { exportForClaude } from './exportZip';
 import { call } from './rpc';
-import { changed, state, type SnagFilters } from './state';
 import { openSnagForm } from './snagForm';
+import { changed, DEFAULT_FILTERS, state, type SnagFilters } from './state';
 
 export async function reloadSnags() {
   try {
@@ -25,57 +28,153 @@ export function filterSnags(list: Snag[], f: SnagFilters): Snag[] {
     && (f.screen === 'all' || s.screen.nodeId === f.screen));
 }
 
-function select<T extends string>(label: string, value: T, options: [T, string][], onChange: (v: T) => void) {
+const SEV_RANK = { P1: 0, P2: 1, P3: 2 } as const;
+
+export function groupByScreen(list: Snag[]): { name: string; nodeId: string; snags: Snag[] }[] {
+  const m = new Map<string, { name: string; nodeId: string; snags: Snag[] }>();
+  for (const s of list) {
+    const g = m.get(s.screen.nodeId) ?? { name: s.screen.name, nodeId: s.screen.nodeId, snags: [] };
+    g.snags.push(s);
+    m.set(s.screen.nodeId, g);
+  }
+  const groups = [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+  for (const g of groups) g.snags.sort((a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || a.id.localeCompare(b.id, 'en', { numeric: true }));
+  return groups;
+}
+
+export function sevPill(s: Snag['severity']) {
+  const m = SEVERITY[s];
+  return h('span', { class: `sev sev-${m.tone}`, title: `${m.hint} (${s})` }, h('span', { class: 'sev-dot' }), m.word);
+}
+
+// ---------- ⋯ menu (state-driven so it survives re-renders) ----------
+
+let menuFor = '';
+let confirmDelete = '';
+const closeMenu = () => {
+  if (!menuFor) return;
+  menuFor = '';
+  confirmDelete = '';
+  changed();
+};
+document.addEventListener('mousedown', (e) => {
+  if (menuFor && !(e.target as HTMLElement).closest?.('.menu, .more-btn')) closeMenu();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && menuFor) {
+    e.stopPropagation();
+    closeMenu();
+  }
+}, true);
+
+async function selectInFigma(s: Snag) {
+  try {
+    await call('selectNode', s.element.nodeId);
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), true);
+  }
+}
+
+function menu(s: Snag) {
+  const item = (label: string, run: () => void, cls = '') => h('button', { class: `menu-item ${cls}`, role: 'menuitem', onclick: () => { menuFor = ''; run(); changed(); } }, label);
+  const link = figmaNodeLink(state.init?.fileKey, s.element.nodeId);
+  if (confirmDelete === s.id) {
+    return h('div', { class: 'menu', role: 'menu' },
+      h('div', { class: 'menu-note' }, `Delete ${s.id}? This can’t be undone.`),
+      h('div', { class: 'row', style: 'padding:4px 6px' },
+        h('button', { class: 'danger', onclick: async () => { menuFor = ''; confirmDelete = ''; await call('deleteSnag', s.id); toast(`${s.id} deleted`); reloadSnags(); } }, 'Delete'),
+        h('button', { class: 'ghost', onclick: () => { confirmDelete = ''; changed(); } }, 'Keep')));
+  }
+  return h('div', { class: 'menu', role: 'menu' },
+    item('Edit', () => openSnagForm({ kind: 'edit', snag: s }, reloadSnags)),
+    item(s.status === 'open' ? 'Resolve' : 'Reopen', async () => {
+      await call('updateSnag', s.id, { status: s.status === 'open' ? 'resolved' : 'open' });
+      toast(s.status === 'open' ? `${s.id} resolved` : `${s.id} reopened`);
+      reloadSnags();
+    }),
+    item('Open in Figma', () => selectInFigma(s)),
+    link ? item('Copy link', () => toast(copyText(link) ? 'Link copied' : 'Copy failed')) : null,
+    !s.commentId && state.init?.fileKey ? item('Post as Figma comment', () => {
+      if (!state.hasToken) {
+        toast('Connect Figma first (Settings → Figma comments).', { error: true, action: { label: 'Open Settings', run: () => { state.view = 'settings'; changed(); } } });
+        return;
+      }
+      postWithToasts(s, `${s.id} · `, reloadSnags);
+    }) : null,
+    h('div', { class: 'menu-sep' }),
+    h('button', { class: 'menu-item danger', role: 'menuitem', onclick: () => { confirmDelete = s.id; changed(); } }, 'Delete…'));
+}
+
+export function snagCard(s: Snag): HTMLElement {
+  return h('div', {
+    class: s.status === 'resolved' ? 'snag resolved' : 'snag',
+    title: `${s.id} · ${s.element.path}\nClick to select it in Figma`,
+    tabindex: '0',
+    onclick: () => selectInFigma(s),
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) selectInFigma(s); },
+  },
+  h('div', { class: 'row nowrap' },
+    sevPill(s.severity),
+    h('span', { class: 'muted nowrap' }, PLATFORM_LABEL[s.platform]),
+    h('span', { class: 'snag-el ellipsis' }, elementName(s.element.path)),
+    h('span', { class: 'grow' }),
+    s.status === 'resolved' ? h('span', { class: 'badge' }, 'Resolved') : null,
+    s.commentId ? h('span', { class: 'muted', title: 'Posted as a Figma comment', 'aria-label': 'Posted as a Figma comment' }, '💬') : null,
+    h('span', { class: 'more-wrap', onclick: (e: Event) => e.stopPropagation() },
+      h('button', {
+        class: 'ghost icon more-btn', 'aria-label': `Actions for ${s.id}`, 'aria-haspopup': 'menu', 'aria-expanded': String(menuFor === s.id),
+        onclick: () => { menuFor = menuFor === s.id ? '' : s.id; confirmDelete = ''; changed(); },
+      }, '⋯'),
+      menuFor === s.id ? menu(s) : null)),
+  h('div', { class: 'snag-text' }, s.text),
+  s.expected || s.measured ? h('div', { class: 'small muted ellipsis' },
+    s.expected ? `Expected ${s.expected}` : '', s.expected && s.measured ? ' · ' : '', s.measured ? `Measured ${measuredText(s.measured)}` : '') : null);
+}
+
+// ---------- export dialog ----------
+
+function openExportDialog(list: Snag[]) {
+  let busy = '';
+  const body = h('div', { class: 'field' });
+  const render = () => {
+    const est = (img: boolean) => bytesLabel(estimateExportBytes(list, img ? list.length : 0));
+    clear(body,
+      h('div', { class: 'muted' }, `A ZIP with README.md, snags.md and data.json for the ${list.length} snag${list.length === 1 ? '' : 's'} shown.`),
+      toggle(h('span', {}, 'Include images', h('div', { class: 'muted small' }, 'Design crop beside the build crop, per snag')), state.includeImages,
+        (on) => { state.includeImages = on; render(); }),
+      h('div', { class: 'muted' }, `${list.length} snag${list.length === 1 ? '' : 's'} · about ${est(state.includeImages)}`),
+      h('div', { class: 'row' },
+        busy ? h('span', { class: 'muted grow' }, busy) : h('span', { class: 'grow' }),
+        h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+        h('button', {
+          class: 'primary', disabled: !!busy,
+          onclick: async () => {
+            try {
+              const name = await exportForClaude(list, state.includeImages, (m) => { busy = m; render(); });
+              dlg.close();
+              toast(`Exported ${name}`);
+            } catch (e) {
+              busy = '';
+              render();
+              toast(`Export failed: ${e instanceof Error ? e.message : e}`, true);
+            }
+          },
+        }, 'Export ZIP')));
+  };
+  render();
+  const dlg = modal('Export for Claude', body);
+}
+
+// ---------- panel ----------
+
+function chipSelect<T extends string>(label: string, value: T, def: T, options: [T, string][], onChange: (v: T) => void) {
   return h('select', {
-    'aria-label': label,
-    title: label,
+    class: value === def ? 'chip' : 'chip on', 'aria-label': label, title: label,
     onchange: (e: Event) => onChange((e.target as HTMLSelectElement).value as T),
   }, options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
 }
 
-const root = h('div', { class: 'panel' });
-let confirmDelete = '';
-let exporting = '';
-
-function snagRow(s: Snag) {
-  const row = h('div', {
-    class: s.status === 'resolved' ? 'snag resolved' : 'snag',
-    title: 'Click to select the element in Figma',
-    onclick: async () => {
-      try {
-        await call('selectNode', s.element.nodeId);
-      } catch (e) {
-        toast(e instanceof Error ? e.message : String(e), true);
-      }
-    },
-  },
-  h('div', { class: 'row' },
-    h('b', {}, s.id), h('span', { class: `sev ${s.severity}` }, s.severity),
-    h('span', { class: 'muted' }, PLATFORM_LABEL[s.platform]),
-    s.commentId ? h('span', { class: 'muted', title: 'Posted as a Figma comment' }, '💬') : null,
-    h('span', { class: 'grow' }),
-    h('span', { class: 'muted small' }, s.screen.name)),
-  h('div', {}, s.text),
-  h('div', { class: 'muted small path', style: 'font-weight:400' }, s.element.path),
-  s.expected ? h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Expected '), s.expected) : null,
-  s.measured ? h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Measured '), measuredText(s.measured)) : null,
-  h('div', { class: 'actions', onclick: (e: Event) => e.stopPropagation() },
-    confirmDelete === s.id
-      ? [h('span', { class: 'err' }, `Delete ${s.id}?`),
-        h('button', { class: 'danger', onclick: async () => { confirmDelete = ''; await call('deleteSnag', s.id); toast(`${s.id} deleted`); reloadSnags(); } }, 'Delete'),
-        h('button', { onclick: () => { confirmDelete = ''; changed(); } }, 'Keep')]
-      : [h('button', { class: 'ghost', onclick: () => openSnagForm({ kind: 'edit', snag: s }, reloadSnags) }, 'Edit'),
-        h('button', {
-          class: 'ghost',
-          onclick: async () => {
-            await call('updateSnag', s.id, { status: s.status === 'open' ? 'resolved' : 'open' });
-            toast(s.status === 'open' ? `${s.id} resolved` : `${s.id} reopened`);
-            reloadSnags();
-          },
-        }, s.status === 'open' ? 'Resolve' : 'Reopen'),
-        h('button', { class: 'ghost danger', onclick: () => { confirmDelete = s.id; changed(); } }, 'Delete')]));
-  return row;
-}
+const root = h('div', { class: 'panel snags-panel' });
 
 export function renderSnags(): HTMLElement {
   const f = state.filters;
@@ -83,47 +182,31 @@ export function renderSnags(): HTMLElement {
   if (!all.length) {
     clear(root, h('div', { class: 'empty' },
       h('b', {}, 'No snags yet'),
-      h('div', {}, 'Select an element in Figma, compare it with the build in Compare, then press “Add snag”.'),
-      h('button', { onclick: () => { state.tab = 'compare'; changed(); } }, 'Go to Compare')));
+      h('div', {}, 'Select a layer in Figma, compare it with the build, then press “Add snag”.')));
     return root;
   }
   const screens = [...new Map(all.map((s) => [s.screen.nodeId, s.screen.name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const list = filterSnags(all, f);
   const set = (patch: Partial<SnagFilters>) => { Object.assign(state.filters, patch); changed(); };
-  const images = state.includeImages ? list.length : 0;
+  const open = all.filter((s) => s.status === 'open').length;
+  const filtered = JSON.stringify(f) !== JSON.stringify(DEFAULT_FILTERS);
   clear(root,
-    h('div', { class: 'filters' },
-      select('Status', f.status, [['open', 'Open'], ['resolved', 'Resolved'], ['all', 'Open + resolved']], (v) => set({ status: v })),
-      select('Platform', f.platform, [['all', 'All platforms'], ['ios', 'iOS'], ['android', 'Android']], (v) => set({ platform: v })),
-      select('Severity', f.severity, [['all', 'All severities'], ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3']], (v) => set({ severity: v })),
-      select('Screen', f.screen, [['all', 'All screens'], ...screens] as [string, string][], (v) => set({ screen: v }))),
-    list.length ? list.map(snagRow) : h('div', { class: 'empty' }, h('b', {}, 'No snags match these filters'),
-      h('button', { onclick: () => set({ status: 'all', platform: 'all', severity: 'all', screen: 'all' }) }, 'Show all')),
-    h('div', { class: 'card' },
-      h('div', { class: 'row between' },
-        h('b', {}, 'Export for Claude'),
-        h('span', { class: 'muted' }, `${list.length} snag${list.length === 1 ? '' : 's'} · ~${bytesLabel(estimateExportBytes(list, images))}`)),
-      h('div', { class: 'muted small' }, 'ZIP with README.md, snags.md and data.json for the snags shown above.'),
-      h('label', { title: 'Adds images/SNAG-n.png: design crop beside the build crop' },
-        h('input', { type: 'checkbox', checked: state.includeImages, onchange: (e: Event) => { state.includeImages = (e.target as HTMLInputElement).checked; changed(); } }),
-        'Include images'),
-      h('div', { class: 'row' },
-        exporting ? h('span', { class: 'muted grow' }, exporting) : h('span', { class: 'grow' }),
-        h('button', {
-          class: 'primary',
-          disabled: !list.length || !!exporting,
-          onclick: async () => {
-            try {
-              const name = await exportForClaude(list, state.includeImages, (m) => { exporting = m; changed(); });
-              toast(`Exported ${name}`);
-            } catch (e) {
-              toast(`Export failed: ${e instanceof Error ? e.message : e}`, true);
-            } finally {
-              exporting = '';
-              changed();
-            }
-          },
-        }, 'Export for Claude'))),
+    h('div', { class: 'list-head' },
+      h('div', { class: 'row between nowrap' },
+        h('b', {}, `${open} open`, h('span', { class: 'muted', style: 'font-weight:400' }, ` · ${all.length} total`)),
+        h('button', { disabled: !list.length, onclick: () => openExportDialog(list), title: 'Export the snags shown as a ZIP' }, 'Export for Claude')),
+      h('div', { class: 'row chips' },
+        chipSelect('Status', f.status, 'open', [['open', 'Open'], ['resolved', 'Resolved'], ['all', 'Any status']], (v) => set({ status: v })),
+        chipSelect('Platform', f.platform, 'all', [['all', 'Any platform'], ['ios', 'iOS'], ['android', 'Android']], (v) => set({ platform: v })),
+        chipSelect('Severity', f.severity, 'all', [['all', 'Any severity'], ...SEVERITIES.map((s) => [s, SEVERITY[s].word] as [typeof s, string])], (v) => set({ severity: v })),
+        chipSelect('Screen', f.screen, 'all', [['all', 'All screens'], ...screens] as [string, string][], (v) => set({ screen: v })),
+        filtered ? h('button', { class: 'ghost small', onclick: () => set({ ...DEFAULT_FILTERS }) }, 'Reset') : null)),
+    list.length
+      ? groupByScreen(list).map((g) => h('section', { class: 'group' },
+        h('div', { class: 'group-head' }, h('span', {}, g.name), h('span', { class: 'muted' }, String(g.snags.length))),
+        g.snags.map(snagCard)))
+      : h('div', { class: 'empty' }, h('b', {}, 'No snags match these filters'),
+        h('button', { onclick: () => set({ ...DEFAULT_FILTERS, status: 'all' }) }, 'Show all')),
   );
   return root;
 }

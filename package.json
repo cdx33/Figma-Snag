@@ -1,6 +1,6 @@
 {
   "name": "figma-snag",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Private Figma plugin: compare design with build screenshots and log snags with element info.",
   "type": "module",

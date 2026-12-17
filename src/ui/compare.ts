@@ -1,15 +1,12 @@
 import { medianColor, rgbToHex } from '../shared/color';
 import { bytesLabel, num } from '../shared/format';
 import { designToShot, STATUS_BAR } from '../shared/geometry';
-import { colorText, primaryColor, specLine, specRows } from '../shared/spec';
 import { PLATFORM_LABEL, type Platform } from '../shared/types';
-import { clear, copyButton, copyText, h, openSheet, segmented, toast } from './dom';
+import { clear, disclosure, h, MOD, openSheet, segmented, toast } from './dom';
 import { call } from './rpc';
 import { loadAlign, loadShot, NEARLY_FULL, prepareScreenshot, removeShot, saveAlignSoon, saveShot, shotKey, STORAGE_LIMIT, StorageFullError, usedBytes } from './screenshots';
-import { meter, shotListView } from './shotList';
+import { shotListView } from './shotList';
 import { changed, state, type ViewMode } from './state';
-
-const MOD = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 /** Called with a colour hex when the user picks a pixel; null when cancelled. */
 let pickCallback: ((hex: string | null) => void) | null = null;
@@ -129,6 +126,10 @@ export function setMode(m: ViewMode) {
   state.mode = m;
   changed();
 }
+/** D / O shortcuts: switch to the mode, or back to side by side if already there. */
+export function toggleMode(m: Exclude<ViewMode, 'side'>) {
+  setMode(state.mode === m ? 'side' : m);
+}
 export function setPlatform(p: Platform) {
   state.platform = p;
   syncCompareData();
@@ -222,12 +223,12 @@ function pickAt(ev: MouseEvent, z: number) {
 
 // ---------- view ----------
 
-const root = h('div', { class: 'panel' });
-const toolbar = h('div', { class: 'field' });
+const root = h('div', { class: 'compare' });
+const modeRow = h('div', { class: 'row between nowrap' });
 const viewer = h('div', { class: 'viewer', title: `Drop or paste (${MOD}V) a build screenshot` });
-const below = h('div', { class: 'field' });
-const inspector = h('div', {});
-root.append(toolbar, viewer, below, inspector);
+const shotRow = h('div', { class: 'row' });
+const extras = h('div', { class: 'field' });
+root.append(modeRow, viewer, shotRow, extras);
 
 let dragDepth = 0;
 viewer.addEventListener('dragenter', (e) => {
@@ -246,7 +247,13 @@ viewer.addEventListener('drop', (e) => {
   const file = e.dataTransfer?.files?.[0];
   if (file) acceptScreenshotFile(file);
 });
-new ResizeObserver(() => drawViewer()).observe(viewer);
+let lastViewerSize = '';
+new ResizeObserver(() => {
+  const sig = `${viewer.clientWidth}`;
+  if (sig === lastViewerSize) return;
+  lastViewerSize = sig;
+  drawViewer();
+}).observe(viewer);
 
 const fileInput = h('input', {
   type: 'file',
@@ -264,8 +271,8 @@ const chooseFile = () => fileInput.click();
 function dropzone(inline: boolean) {
   return h('div', { class: inline ? 'dropzone inline' : 'dropzone' },
     h('div', {}, state.shotLoading ? 'Loading…' : `No ${PLATFORM_LABEL[state.platform]} build screenshot yet`),
-    state.shotLoading ? null : h('div', { class: 'small' }, `Drop an image here, paste (${MOD}V) or `,
-      h('button', { class: 'ghost', style: 'padding:0 2px;text-decoration:underline', onclick: chooseFile }, 'choose a file')));
+    state.shotLoading ? null : h('div', { class: 'small' }, `Drop an image, paste (${MOD}V) or `,
+      h('button', { class: 'link', onclick: chooseFile }, 'choose a file')));
 }
 
 let lastScrolledTo = '';
@@ -281,18 +288,19 @@ function drawViewer() {
   if (side) {
     const left = h('canvas', { title: 'Design' });
     draw(left, z, 'design');
-    cols.append(left);
+    cols.append(h('div', { class: 'pane' }, h('div', { class: 'pane-label' }, 'Design'), left));
     if (state.shot) {
       const right = h('canvas', { title: pickCallback ? 'Click to pick a colour' : 'Build' });
       draw(right, z, 'build');
       right.addEventListener('click', (ev) => pickAt(ev, z));
-      cols.append(right);
+      cols.append(h('div', { class: 'pane' }, h('div', { class: 'pane-label' }, `Build · ${PLATFORM_LABEL[state.platform]}`), right));
     } else cols.append(dropzone(true));
   } else {
     const c = h('canvas', { title: pickCallback ? 'Click to pick a colour' : '' });
     draw(c, z, state.shot ? (state.mode as 'overlay' | 'diff') : 'design');
     c.addEventListener('click', (ev) => pickAt(ev, z));
     cols.append(c);
+    if (!state.shot) cols.append(dropzone(false));
   }
   const scrollTop = viewer.scrollTop;
   clear(viewer, cols);
@@ -302,126 +310,84 @@ function drawViewer() {
   const tag = `${f.id}|${e?.nodeId}`;
   if (e && tag !== lastScrolledTo) {
     lastScrolledTo = tag;
-    const top = e.box.y * z, bottom = (e.box.y + e.box.height) * z;
+    const top = e.box.y * z + 20, bottom = (e.box.y + e.box.height) * z + 20;
     if (top < viewer.scrollTop || bottom > viewer.scrollTop + viewer.clientHeight - 16) {
       viewer.scrollTop = Math.max(0, top - viewer.clientHeight / 3);
     }
   }
 }
 
-function renderToolbar() {
+function renderModeRow() {
   const hasShot = !!state.shot;
-  clear(toolbar,
-    h('div', { class: 'row between' },
-      segmented<Platform>([
-        { value: 'ios', label: 'iOS', title: 'Build screenshot for iOS' },
-        { value: 'android', label: 'Android', title: 'Build screenshot for Android' },
-      ], state.platform, setPlatform),
-      segmented<ViewMode>([
-        { value: 'side', label: 'Side by side', title: 'Side by side (1)' },
-        { value: 'overlay', label: 'Overlay', title: 'Overlay (2)' },
-        { value: 'diff', label: 'Difference', title: 'Difference (3)' },
-      ], state.mode, setMode)),
-    state.mode === 'overlay' && hasShot ? h('label', { title: 'Build screenshot opacity' }, 'Opacity',
+  clear(modeRow,
+    segmented<ViewMode>([
+      { value: 'side', label: 'Side by side', title: 'Design next to build' },
+      { value: 'overlay', label: 'Overlay', title: 'Build over design (O)' },
+      { value: 'diff', label: 'Difference', title: 'Highlights pixels that differ (D)' },
+    ], state.mode, setMode, 'View'),
+    state.mode === 'overlay' && hasShot ? h('label', { class: 'opacity', title: 'Build screenshot opacity' }, h('span', { class: 'muted' }, 'Opacity'),
       h('input', {
-        type: 'range', min: '0', max: '1', step: '0.05', value: String(state.opacity), class: 'grow',
+        type: 'range', min: '0', max: '1', step: '0.05', value: String(state.opacity),
         oninput: (e: Event) => {
           state.opacity = Number((e.target as HTMLInputElement).value);
           drawViewer();
         },
-      })) : null,
-    state.hint ? h('div', { class: 'muted small' }, state.hint) : null,
-    pickCallback ? h('div', { class: 'row warn' }, 'Click a pixel on the build screenshot to measure its colour.',
-      h('button', { onclick: cancelPick, title: 'Cancel (Esc)' }, 'Cancel')) : null,
-  );
+      })) : null);
 }
 
-function renderBelow() {
+async function removeCurrentShot() {
+  if (!state.frame || !state.init) return;
+  await removeShot(shotKey(state.init.storageKey, state.frame.id, state.platform));
+  toast(`${PLATFORM_LABEL[state.platform]} screenshot removed`);
+  syncCompareData(true);
+}
+
+function renderShotRow() {
+  const hasShot = !!state.shot;
+  clear(shotRow,
+    segmented<Platform>([
+      { value: 'ios', label: 'iOS', title: 'Build screenshot for iOS' },
+      { value: 'android', label: 'Android', title: 'Build screenshot for Android' },
+    ], state.platform, setPlatform, 'Screenshot platform'),
+    hasShot
+      ? [h('button', { onclick: chooseFile, title: 'Replace the build screenshot' }, 'Replace…'),
+        h('button', { class: 'ghost danger', onclick: removeCurrentShot, title: 'Remove this screenshot' }, 'Remove')]
+      : h('button', { onclick: chooseFile, title: `Or drop / paste (${MOD}V) an image` }, 'Add screenshot…'),
+    h('span', { class: 'grow' }),
+    h('button', { class: 'ghost icon', title: 'Re-export the design image', 'aria-label': 'Refresh design image', onclick: () => syncCompareData(true) }, '↻'));
+}
+
+function renderExtras() {
   const a = state.align;
   const hasShot = !!state.shot;
-  clear(below,
-    hasShot ? h('div', { class: 'row' },
-      h('span', { class: 'readout', title: 'Screenshot offset and scale' }, `x ${num(a.dx)} · y ${num(a.dy)} · ${num(a.scale * 100)}%`),
-      h('span', { class: 'grow' }),
-      h('button', { class: 'icon', title: 'Shrink screenshot (−)', onclick: () => zoomShot(-0.005) }, '−'),
-      h('button', { class: 'icon', title: 'Enlarge screenshot (+)', onclick: () => zoomShot(0.005) }, '+'),
-      h('button', { title: 'Fit screenshot to the screen width (F)', onclick: fitWidth }, 'Fit width'),
-      h('label', { title: 'Hide the status bar area in both images (S)' },
-        h('input', { type: 'checkbox', checked: a.skipStatusBar, onchange: toggleStatusBar }), 'Skip status bar'),
-    ) : null,
-    hasShot ? h('div', { class: 'row muted small' }, 'Move: arrow keys (Shift = 10 px) · Scale: + / −') : null,
-    h('div', { class: 'row' },
-      hasShot ? h('button', { onclick: chooseFile, title: 'Replace the build screenshot' }, 'Replace…') : h('button', { onclick: chooseFile }, 'Choose screenshot…'),
-      hasShot ? h('button', {
-        class: 'danger',
-        onclick: async () => {
-          if (!state.frame || !state.init) return;
-          await removeShot(shotKey(state.init.storageKey, state.frame.id, state.platform));
-          toast('Screenshot removed');
-          syncCompareData(true);
-        },
-      }, 'Remove screenshot') : null,
-      h('span', { class: 'grow' }),
-      h('button', { class: 'ghost', title: 'Re-export the design image', onclick: () => syncCompareData(true) }, '↻'),
-    ),
-    h('div', { class: 'row small muted' },
-      h('span', {}, `Screenshots on this computer: ${bytesLabel(usage)} of ${bytesLabel(STORAGE_LIMIT)}`),
-      h('span', { class: 'grow' }, meter(usage)),
-    ),
-    usage >= STORAGE_LIMIT * NEARLY_FULL ? h('div', { class: 'row warn' }, 'Storage is nearly full.',
-      h('button', { onclick: openShotManager }, 'Remove oldest screenshots')) : null,
-  );
+  clear(extras,
+    pickCallback ? h('div', { class: 'banner warn' }, h('span', { class: 'grow' }, 'Click a pixel on the build screenshot to measure its colour.'),
+      h('button', { onclick: cancelPick, title: 'Cancel (Esc)' }, 'Cancel')) : null,
+    hasShot ? disclosure('align', ['Adjust alignment', h('span', { class: 'readout' }, ` · x ${num(a.dx)} · y ${num(a.dy)} · ${num(a.scale * 100)}%`)],
+      h('div', { class: 'row' },
+        h('button', { class: 'icon', title: 'Shrink screenshot (−)', 'aria-label': 'Shrink screenshot', onclick: () => zoomShot(-0.005) }, '−'),
+        h('button', { class: 'icon', title: 'Enlarge screenshot (+)', 'aria-label': 'Enlarge screenshot', onclick: () => zoomShot(0.005) }, '+'),
+        h('button', { title: 'Fit screenshot to the screen width (F)', onclick: fitWidth }, 'Fit width'),
+        h('label', { title: 'Hide the status bar area in both images (S)' },
+          h('input', { type: 'checkbox', checked: a.skipStatusBar, onchange: toggleStatusBar }), 'Skip status bar')),
+      h('div', { class: 'muted small' }, 'Move: arrow keys (Shift = 10 px) · Scale: + / − · Fit: F')) : null,
+    usage >= STORAGE_LIMIT * NEARLY_FULL ? h('div', { class: 'banner warn' },
+      h('span', { class: 'grow' }, `Screenshot storage nearly full (${bytesLabel(usage)} of ${bytesLabel(STORAGE_LIMIT)}).`),
+      h('button', { onclick: openShotManager }, 'Remove oldest')) : null);
 }
 
-let lastInspector = '';
-function renderInspector(onAddSnag: () => void) {
-  const e = state.element;
-  const sig = JSON.stringify(e);
-  if (sig === lastInspector) return;
-  lastInspector = sig;
-  if (!e) {
-    clear(inspector);
-    return;
-  }
-  const color = primaryColor(e.spec);
-  const rows = specRows(e.spec);
-  clear(inspector, h('div', { class: 'card' },
-    h('div', { class: 'row between' },
-      h('div', { class: 'path grow' }, e.path),
-      copyButton(() => e.path, 'Copy path')),
-    h('div', { class: 'row' },
-      h('span', { class: 'chip static', title: 'Node type' }, e.type),
-      h('span', { class: 'chip static', title: 'Node id' }, e.nodeId, copyButton(() => e.nodeId, 'Copy node id')),
-      h('span', { class: 'chip static', title: 'Spec category' }, e.spec.kind)),
-    h('div', { class: 'kv' }, rows.flatMap(([k, v]) => {
-      const isColor = /^#[0-9A-F]{6}/.test(v);
-      return [
-        h('div', { class: 'k' }, k),
-        h('div', { class: 'v' }, isColor ? h('span', { class: 'swatch', style: `background:${v.slice(0, 7)}` }) : null, v),
-        copyButton(() => v, `Copy ${k.toLowerCase()}`),
-      ];
-    })),
-    h('div', { class: 'row' },
-      h('button', { title: 'Copy all values as one line', onclick: () => toast(copyText(specLine(e.spec)) ? 'Copied' : 'Copy failed') }, 'Copy spec'),
-      color ? h('span', { class: 'muted small' }, `Colour for ΔE: ${colorText(color)}`) : null,
-      h('span', { class: 'grow' }),
-      h('button', { class: 'primary', title: 'Add a snag for this element (N)', onclick: onAddSnag }, 'Add snag')),
-  ));
-}
-
-export function renderCompare(onAddSnag: () => void): HTMLElement {
+export function renderCompare(): HTMLElement {
   if (!state.frame) {
     clear(root, h('div', { class: 'empty' },
       h('b', {}, 'Select a layer inside a screen'),
-      h('div', {}, state.hint ?? 'Click any element on a top-level frame in Figma. Its screen appears here, with the element outlined and its spec below.'),
+      h('div', {}, 'Its screen appears here with the element outlined.'),
       h('div', { class: 'small' }, 'Then drop a build screenshot to compare. Nothing is added to your Figma file.')));
-    lastInspector = '';
     return root;
   }
-  if (!root.contains(toolbar)) root.replaceChildren(toolbar, viewer, below, inspector, fileInput);
-  renderToolbar();
+  if (!root.contains(modeRow)) root.replaceChildren(modeRow, viewer, shotRow, extras, fileInput);
+  renderModeRow();
   drawViewer();
-  renderBelow();
-  renderInspector(onAddSnag);
+  renderShotRow();
+  renderExtras();
   return root;
 }

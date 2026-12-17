@@ -1,7 +1,9 @@
 import type { ElementInfo, FrameInfo, InitData } from '../shared/messages';
-import { DEFAULT_ALIGN, type Align, type Platform, type Snag } from '../shared/types';
+import { DEFAULT_DEFAULTS, type Defaults } from '../shared/settings';
+import { DEFAULT_ALIGN, type Align, type Platform, type Severity, type Snag } from '../shared/types';
 
-export type Tab = 'compare' | 'snags' | 'settings';
+export type Tab = 'compare' | 'snags';
+export type View = 'main' | 'settings';
 export type ViewMode = 'side' | 'overlay' | 'diff';
 
 export interface Shot {
@@ -16,16 +18,23 @@ export interface Shot {
 export interface SnagFilters {
   status: 'open' | 'resolved' | 'all';
   platform: 'all' | Platform;
-  severity: 'all' | 'P1' | 'P2' | 'P3';
+  severity: 'all' | Severity;
   screen: string; // 'all' or screen node id
 }
+
+export const DEFAULT_FILTERS: SnagFilters = { status: 'open', platform: 'all', severity: 'all', screen: 'all' };
 
 export const state = {
   init: null as InitData | null,
   tab: 'compare' as Tab,
+  view: 'main' as View,
+  /** Window is at least 640 px wide: preview left, details right. */
+  wide: false,
   frame: null as FrameInfo | null,
   element: null as ElementInfo | null,
   hint: undefined as string | undefined,
+  /** Element bar expanded (full path + spec). */
+  elementOpen: false,
   design: null as { frameId: string; bitmap: ImageBitmap; scale: number } | null,
   platform: 'ios' as Platform,
   mode: 'side' as ViewMode,
@@ -34,9 +43,10 @@ export const state = {
   shot: null as Shot | null,
   shotLoading: false,
   snags: [] as Snag[],
-  filters: { status: 'open', platform: 'all', severity: 'all', screen: 'all' } as SnagFilters,
+  filters: { ...DEFAULT_FILTERS } as SnagFilters,
   includeImages: false,
   hasToken: false,
+  defaults: { ...DEFAULT_DEFAULTS } as Defaults,
 };
 
 type Listener = () => void;

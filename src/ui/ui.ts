@@ -1,46 +1,70 @@
-import { cancelPick, fitWidth, isPicking, nudge, renderCompare, setMode, syncCompareData, toggleStatusBar, zoomShot, acceptScreenshotFile } from './compare';
-import { clear, h, isTyping, sheetOpen } from './dom';
+import { layoutFor } from '../shared/layout';
+import { renderActionBar } from './actionBar';
+import { acceptScreenshotFile, cancelPick, fitWidth, isPicking, nudge, renderCompare, syncCompareData, toggleMode, toggleStatusBar, zoomShot } from './compare';
+import { getToken } from './comments';
+import { ensureChildren, h, isTyping, sheetOpen } from './dom';
+import { renderElementBar } from './elementBar';
+import { openSettings, renderHeader } from './header';
+import { loadDefaults } from './prefs';
 import { call, onMainEvent } from './rpc';
 import { renderSettings } from './settings';
+import { closeShortcuts, toggleShortcuts } from './shortcuts';
+import { renderSidePanel } from './sidePanel';
 import { openSnagForm } from './snagForm';
 import { reloadSnags, renderSnags } from './snags';
-import { changed, state, subscribe, type Tab } from './state';
+import { changed, state, subscribe } from './state';
 
 const app = document.getElementById('app')!;
-const tabsEl = h('div', { class: 'tabs', role: 'tablist' });
-const body = h('div', { style: 'flex:1;display:flex;flex-direction:column;min-height:0' });
-app.append(tabsEl, body);
+const top = h('div', { class: 'top' });
+const content = h('main', { class: 'content' });
+const colMain = h('div', { class: 'col col-main' });
+const colSide = h('div', { class: 'col col-side' });
+let bar: HTMLElement | null = null;
+app.append(top, content);
 
 const addSnag = () => openSnagForm({ kind: 'new' }, () => reloadSnags());
 
 function render() {
-  const open = state.snags.filter((s) => s.status === 'open').length;
-  const tabs: [Tab, string, string | null][] = [
-    ['compare', 'Compare', null],
-    ['snags', 'Snags', open ? String(open) : null],
-    ['settings', 'Settings', null],
-  ];
-  clear(tabsEl, tabs.map(([t, label, count]) => h('button', {
-    class: state.tab === t ? 'tab on' : 'tab', role: 'tab', 'aria-selected': String(state.tab === t),
-    onclick: () => { state.tab = t; changed(); },
-  }, label, count ? h('span', { class: 'count', title: 'Open snags' }, count) : null)));
+  ensureChildren(top, [renderHeader(), ...(state.view === 'main' ? [renderElementBar()] : [])]);
   if (!state.init) {
-    clear(body, h('div', { class: 'empty' }, 'Loading…'));
+    ensureChildren(content, [h('div', { class: 'empty' }, 'Loading…')]);
     return;
   }
-  const panel = state.tab === 'compare' ? renderCompare(addSnag) : state.tab === 'snags' ? renderSnags() : renderSettings();
-  if (body.firstChild !== panel) clear(body, panel);
+  document.body.classList.toggle('wide', state.wide);
+  if (state.view === 'settings') {
+    ensureChildren(colMain, [renderSettings()]);
+    ensureChildren(content, [colMain]);
+    bar?.remove();
+    return;
+  }
+  if (state.wide) {
+    ensureChildren(colMain, [renderCompare()]);
+    ensureChildren(colSide, [state.tab === 'compare' ? renderSidePanel() : renderSnags()]);
+    ensureChildren(content, [colMain, colSide]);
+  } else {
+    ensureChildren(colMain, [state.tab === 'compare' ? renderCompare() : renderSnags()]);
+    ensureChildren(content, [colMain]);
+  }
+  bar = renderActionBar(addSnag);
+  if (bar.parentNode !== app) app.append(bar);
 }
 subscribe(render);
+
+// Responsive: ≥ 640 px puts the preview left and details right.
+new ResizeObserver(() => {
+  const wide = layoutFor(window.innerWidth) === 'split';
+  if (wide !== state.wide) {
+    state.wide = wide;
+    changed();
+  }
+}).observe(document.body);
 
 onMainEvent((e) => {
   if (e.type === 'selection') {
     state.frame = e.frame;
     state.element = e.element;
     state.hint = e.hint;
-    if (!e.frame) {
-      state.shot = null;
-    }
+    if (!e.frame) state.shot = null;
     syncCompareData();
     changed();
   } else if (e.type === 'frame-changed' && state.frame?.id === e.frameId) {
@@ -49,13 +73,25 @@ onMainEvent((e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && isPicking()) {
-    cancelPick();
+  if (e.key === 'Escape') {
+    if (isPicking()) return cancelPick();
+    if (closeShortcuts()) return;
+    if (!sheetOpen() && state.view === 'settings') return openSettings(false);
     return;
   }
-  if (state.tab !== 'compare' || isTyping(e) || sheetOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (isTyping(e) || sheetOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === '?') {
+    e.preventDefault();
+    toggleShortcuts(document.querySelector('.help-btn') as HTMLElement | undefined);
+    return;
+  }
+  if (state.view !== 'main') return;
   const step = e.shiftKey ? 10 : 1;
+  const compareVisible = state.wide || state.tab === 'compare';
   const keys: Record<string, () => void> = {
+    n: () => state.element && addSnag(),
+    d: () => toggleMode('diff'),
+    o: () => toggleMode('overlay'),
     ArrowLeft: () => nudge(-step, 0),
     ArrowRight: () => nudge(step, 0),
     ArrowUp: () => nudge(0, -step),
@@ -65,14 +101,12 @@ document.addEventListener('keydown', (e) => {
     '-': () => zoomShot(-0.005),
     f: fitWidth,
     s: toggleStatusBar,
-    '1': () => setMode('side'),
-    '2': () => setMode('overlay'),
-    '3': () => setMode('diff'),
-    n: () => state.element && addSnag(),
   };
-  const fn = keys[e.key] ?? keys[e.key.toLowerCase()];
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const fn = keys[k];
   if (!fn) return;
-  const needsShot = e.key.startsWith('Arrow') || ['+', '=', '-', 'f', 's'].includes(e.key.toLowerCase());
+  if (k !== 'n' && !compareVisible) return;
+  const needsShot = k.startsWith('Arrow') || ['+', '=', '-', 'f', 's'].includes(k);
   if (needsShot && !state.shot) return;
   e.preventDefault();
   fn();
@@ -85,14 +119,17 @@ document.addEventListener('paste', (e) => {
   if (!file) return;
   e.preventDefault();
   state.tab = 'compare';
+  state.view = 'main';
   acceptScreenshotFile(file);
 });
 
-// Resize grip (the plugin window is resized by the main thread).
-const grip = h('div', { class: 'grip', title: 'Drag to resize' });
+// Resize grip, bottom-right (the window itself is resized by the main thread).
+const grip = h('div', { class: 'grip', title: 'Drag to resize', 'aria-hidden': 'true' });
 document.body.append(grip);
 grip.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
   grip.setPointerCapture(e.pointerId);
+  grip.classList.add('active');
   const startX = e.clientX, startY = e.clientY, w = window.innerWidth, hgt = window.innerHeight;
   let raf = 0;
   const move = (ev: PointerEvent) => {
@@ -100,6 +137,7 @@ grip.addEventListener('pointerdown', (e) => {
     raf = requestAnimationFrame(() => call('resize', w + ev.clientX - startX, hgt + ev.clientY - startY));
   };
   const up = () => {
+    grip.classList.remove('active');
     grip.removeEventListener('pointermove', move);
     grip.removeEventListener('pointerup', up);
   };
@@ -108,11 +146,13 @@ grip.addEventListener('pointerdown', (e) => {
 });
 
 async function boot() {
+  state.wide = layoutFor(window.innerWidth) === 'split';
   render();
   state.init = await call('hello');
-  const [token, snags] = await Promise.all([call('kvGet', 'token'), call('listSnags')]);
+  const [token, snags, defaults] = await Promise.all([getToken(), call('listSnags'), loadDefaults()]);
   state.hasToken = !!token;
   state.snags = snags;
+  state.defaults = defaults;
   changed();
 }
 boot();

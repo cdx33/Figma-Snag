@@ -30,12 +30,13 @@ export interface Rect {
  * `viewport` is figma.viewport.bounds (canvas units); `zoom` converts to screen px.
  * Returns the position in canvas space (what figma.ui.reposition takes) and the size in px.
  */
-export function dockRect(viewport: Rect, zoom: number, width = DOCK_WIDTH): { x: number; y: number; width: number; height: number } {
+export function dockRect(viewport: Rect, zoom: number, width = DOCK_WIDTH, chrome = { titleBar: 40, border: 1 }): { x: number; y: number; width: number; height: number } {
   const z = zoom > 0 ? zoom : 1;
   const screenW = viewport.width * z, screenH = viewport.height * z;
-  const w = Math.round(Math.min(width, Math.max(MIN_SIZE.width, screenW)));
-  const hgt = Math.round(Math.max(MIN_SIZE.height, screenH));
-  return { x: viewport.x + viewport.width - w / z, y: viewport.y, width: w, height: hgt };
+  // The window's own chrome (title bar, borders) must fit on the canvas too.
+  const w = Math.round(Math.min(width, Math.max(MIN_SIZE.width, screenW - 2 * chrome.border)));
+  const hgt = Math.round(Math.max(MIN_SIZE.height, screenH - chrome.titleBar - chrome.border));
+  return { x: viewport.x + viewport.width - (w + 2 * chrome.border) / z, y: viewport.y, width: w, height: hgt };
 }
 
 /** True when a saved canvas-space position is still on screen. */
@@ -92,4 +93,30 @@ export function regionsFor(o: { mode: Placement; tab: 'compare' | 'snags'; view:
   if (o.view === 'settings') return { header: true, elementBar: false, main: 'settings', side: 'none' };
   if (o.wide) return { header: true, elementBar: true, main: 'compare', side: o.tab === 'compare' ? 'spec' : 'snags' };
   return { header: true, elementBar: true, main: o.tab, side: 'none' };
+}
+
+export interface PopoverPlacement {
+  left: number;
+  top: number;
+  width: number;
+  maxHeight: number;
+  side: 'below' | 'above';
+}
+
+/**
+ * Where a popover goes: below its anchor (aligned to the anchor's start or end edge), or
+ * above when there's more room there; always inside the window with an `inset` margin.
+ */
+export function placePopover(anchor: Rect, size: { width: number; height: number }, viewport: { width: number; height: number }, opts: { align?: 'start' | 'end'; gap?: number; inset?: number } = {}): PopoverPlacement {
+  const gap = opts.gap ?? 4, inset = opts.inset ?? 8;
+  const below = viewport.height - (anchor.y + anchor.height) - gap - inset;
+  const above = anchor.y - gap - inset;
+  const side = size.height <= below || below >= above ? 'below' : 'above';
+  const maxHeight = Math.max(40, side === 'below' ? below : above);
+  const h = Math.min(size.height, maxHeight);
+  const width = Math.min(size.width, viewport.width - 2 * inset);
+  const want = opts.align === 'start' ? anchor.x : anchor.x + anchor.width - width;
+  const left = Math.round(Math.min(Math.max(inset, want), viewport.width - inset - width));
+  const top = Math.round(side === 'below' ? anchor.y + anchor.height + gap : Math.max(inset, anchor.y - gap - h));
+  return { left, top, width: Math.round(width), maxHeight: Math.round(maxHeight), side };
 }

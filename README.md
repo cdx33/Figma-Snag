@@ -27,11 +27,20 @@ Development plugins only run in the desktop app, for the person who imported the
 npm install
 npm run build      # → dist/manifest.json, dist/code.js, dist/ui.html
 npm test           # unit tests (vitest)
+npm run test:ui    # UI harness (Playwright): builds, then checks every width × placement
 npm run typecheck
 npm run watch      # rebuild on change; re-run the plugin in Figma to reload it
 ```
 
 Commit the rebuilt `dist/` along with your source changes.
+
+**UI harness.** `tests/ui/` runs the real `dist/ui.html` in a cross-origin iframe inside a fake Figma page (a canvas with a frame, a properties panel, a plugin window with a 40 px title bar). The real `dist/code.js` runs against a fake `figma` API (`tests/ui/fake-figma.js`). At widths 320, 360, 400, 480, 640 and 900, in Float, Dock and Snap, it checks:
+- header controls, the ? popover and the placement switch;
+- Settings, tabs, Add snag, the ⋯ menu and Export;
+- Compare modes and Adjust alignment;
+- resizing in all 8 directions, and Snap alignment.
+
+Screenshots go to `docs/ui-review/`. The first time on a new machine, run `npx playwright install chromium`.
 
 ## Using it
 
@@ -86,10 +95,14 @@ The header has one placement control next to the tabs: icons with tooltips, or a
 
 ### Resizing
 
-Drag the grip in the bottom-right corner, or the right or bottom edge of the window (6 px strips with a resize cursor). The drag keeps working when the pointer leaves the window. The size shows briefly while you drag. The minimum is 320×480; a snapped window can be shorter, down to the header plus a 120 px pane.
+Drag any edge or corner of the window: 8 px strips on the four edges, 14 px squares in the corners. Hovering an edge shows a thin blue line, and the grip in the bottom-right corner stays visible. Left and top handles resize and move the window together. The drag keeps working when the pointer leaves the window, and the size shows briefly while you drag (hold Alt to also see the shift and the input mode). The minimum is 320×480; a snapped window can be shorter, down to the header plus a 120 px pane.
+
+- Figma keeps plugin windows on the canvas. A window against the right or bottom edge of the canvas therefore grows left or up instead: the plugin moves it while resizing.
 
 - Each placement remembers its own size: Float, Dock right and Snap are stored separately (`ui-sizes` in clientStorage).
 - **Snap**: resizing turns Follow off ("Follow off — window resized") and keeps the scale. A smaller window clips the panes and you scroll instead. The size you leave becomes a cap for later snaps.
+  - Left and top drags scroll the panes by the same amount, so the design stays exactly over the frame.
+  - The window can grow left or up only as far as the frame's clipped part.
 - **Double-click the grip** to reset the size for the current placement.
 
 **How Snap lines up (offsets).** Every position is computed in canvas units, which is what `figma.ui.reposition()` and `figma.ui.getPosition().canvasSpace` use. Converting with `figma.viewport.bounds` and `zoom` that way means Figma's toolbar and side panels don't matter. Only the plugin window's own chrome sits between the window's position and the iframe, and plugin code can't measure it, so it uses documented defaults (in `src/shared/placement.ts`):

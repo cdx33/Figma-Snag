@@ -189,8 +189,12 @@ button.chip { text-align: left; white-space: normal; }
 .snag.resolved { opacity: .6; }
 .snag-el { font-weight: 500; }
 .snag-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.more-wrap { position: relative; }
-.menu { position: absolute; right: 0; top: 24px; z-index: 15; min-width: 170px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); padding: 4px; display: flex; flex-direction: column; cursor: default; white-space: normal; }
+/* Popovers and menus live in #layer (body level): nothing can clip them. Positioned by layer.ts. */
+#layer { position: fixed; inset: 0; pointer-events: none; z-index: 50; }
+.pop { position: fixed; pointer-events: auto; box-sizing: border-box; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
+.pop.menu { min-width: 170px; padding: 4px; cursor: default; white-space: normal; }
+.pop:not(.menu) { padding: 10px; gap: 8px; width: 280px; }
+.pop.tune-pop { width: 260px; }
 .menu-item { border: none; background: none; text-align: left; justify-content: flex-start; padding: 5px 8px; border-radius: 4px; width: 100%; }
 .menu-sep { border-top: 1px solid var(--line); margin: 4px 0; }
 .menu-note { padding: 4px 8px; }
@@ -212,29 +216,39 @@ body.wide .sheet { max-width: 560px; margin: 0 auto; }
 .sheet-actions { position: sticky; bottom: -12px; background: var(--bg); padding: 6px 0 0; }
 .modal-wrap { position: fixed; inset: 0; background: rgba(0,0,0,.25); display: flex; align-items: center; justify-content: center; z-index: 12; padding: 12px; }
 .modal { background: var(--bg); border-radius: 10px; padding: 12px; width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.25); }
-.popover { position: fixed; right: 8px; bottom: 48px; z-index: 14; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); padding: 10px; display: flex; flex-direction: column; gap: 8px; width: 280px; max-height: 70vh; overflow: auto; }
 .shortcuts { grid-template-columns: auto 1fr; gap: 3px 10px; }
 .meter { height: 4px; border-radius: 2px; background: var(--bg3); overflow: hidden; }
 .meter > div { height: 100%; background: var(--fg2); }
 .meter.full > div { background: var(--danger); }
-.toast { position: fixed; left: 8px; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 8px; background: var(--fg); color: var(--bg); padding: 6px 6px 6px 10px; border-radius: var(--r); z-index: 20; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+.toast { position: fixed; left: 8px; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 8px; background: var(--fg); color: var(--bg); padding: 6px 6px 6px 10px; border-radius: var(--r); z-index: 60; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
 .toast.err { background: var(--danger); color: #fff; }
 .toast button { border: none; background: transparent; color: inherit; }
 .toast .toast-action { font-weight: 600; text-decoration: underline; }
 .toast .toast-x { opacity: .7; padding: 2px 4px; }
-.resize-handle { position: fixed; z-index: 30; touch-action: none; }
-.edge-right { top: 0; right: 0; bottom: 18px; width: 6px; cursor: ew-resize; }
-.edge-bottom { left: 0; right: 18px; bottom: 0; height: 6px; cursor: ns-resize; }
-.grip { right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; opacity: .7;
+/* Resize handles: 8 px edges, 14 px corners (corners sit on top of edges), above content and sheets. */
+.resize-handle { position: fixed; z-index: 40; touch-action: none; }
+.rh-n { top: 0; left: 14px; right: 14px; height: 8px; }
+.rh-s { bottom: 0; left: 14px; right: 14px; height: 8px; }
+.rh-e { right: 0; top: 14px; bottom: 14px; width: 8px; }
+.rh-w { left: 0; top: 14px; bottom: 14px; width: 8px; }
+.rh-ne, .rh-nw, .rh-se, .rh-sw { width: 14px; height: 14px; z-index: 41; }
+.rh-ne { top: 0; right: 0; } .rh-nw { top: 0; left: 0; } .rh-se { bottom: 0; right: 0; } .rh-sw { bottom: 0; left: 0; }
+/* A subtle line shows which edge you're on. */
+.resize-handle::after { content: ''; position: absolute; background: var(--brand); opacity: 0; transition: opacity .12s; pointer-events: none; border-radius: 1px; }
+.rh-n::after { left: 0; right: 0; top: 0; height: 2px; } .rh-s::after { left: 0; right: 0; bottom: 0; height: 2px; }
+.rh-e::after { top: 0; bottom: 0; right: 0; width: 2px; } .rh-w::after { top: 0; bottom: 0; left: 0; width: 2px; }
+.rh-ne::after, .rh-nw::after, .rh-se::after, .rh-sw::after { width: 10px; height: 10px; background: none; border: 0 solid var(--brand); }
+.rh-ne::after { top: 0; right: 0; border-top-width: 2px; border-right-width: 2px; }
+.rh-nw::after { top: 0; left: 0; border-top-width: 2px; border-left-width: 2px; }
+.rh-sw::after { bottom: 0; left: 0; border-bottom-width: 2px; border-left-width: 2px; }
+.rh-se::after { bottom: 0; right: 0; border-bottom-width: 2px; border-right-width: 2px; }
+.resize-handle:hover::after, .resize-handle.active::after { opacity: .55; }
+.grip { width: 16px; height: 16px; opacity: .7;
   background: linear-gradient(135deg, transparent 45%, var(--fg3) 45%, var(--fg3) 52%, transparent 52%, transparent 64%, var(--fg3) 64%, var(--fg3) 71%, transparent 71%, transparent 83%, var(--fg3) 83%, var(--fg3) 90%, transparent 90%); }
-.grip:hover, body.resizing-corner .grip { opacity: 1; background-color: var(--bg2); border-top-left-radius: 4px; }
+.grip:hover, .grip.active { opacity: 1; background-color: var(--bg2); border-top-left-radius: 4px; }
 body.resizing { user-select: none; }
-body.resizing-right, body.resizing-right * { cursor: ew-resize !important; }
-body.resizing-bottom, body.resizing-bottom * { cursor: ns-resize !important; }
-body.resizing-corner, body.resizing-corner * { cursor: nwse-resize !important; }
-/* While a sheet or modal is open the handles step aside. */
-body:has(.sheet-wrap, .modal-wrap) .resize-handle { display: none; }
-.size-readout { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 31; pointer-events: none;
+body.resizing, body.resizing * { cursor: var(--resize-cursor) !important; }
+.size-readout { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 61; max-width: calc(100% - 24px); text-align: center; pointer-events: none;
   background: var(--fg); color: var(--bg); padding: 3px 8px; border-radius: var(--r); font-variant-numeric: tabular-nums;
   opacity: 0; transition: opacity .2s; }
 .size-readout.on { opacity: .92; transition: none; }
@@ -243,7 +257,7 @@ body:has(.sheet-wrap, .modal-wrap) .resize-handle { display: none; }
 .seg.icons button { padding: 2px 7px; font-size: 13px; line-height: 18px; }
 .placement { margin-left: 6px; }
 .placement .caret { font-size: 8px; color: var(--fg3); margin-left: 1px; }
-.placement .menu { left: 0; right: auto; top: 28px; min-width: 190px; }
+.pop.menu .menu-item kbd { margin-left: 12px; }
 .menu-item.on { font-weight: 600; }
 .menu-icon { width: 16px; text-align: center; }
 
@@ -263,5 +277,4 @@ body:has(.sheet-wrap, .modal-wrap) .resize-handle { display: none; }
 .snap-side.overlay { position: absolute; top: 0; right: 0; z-index: 5; box-shadow: -6px 0 18px rgba(0,0,0,.14); }
 .snap-side > :last-child { flex: 1; min-height: 0; overflow: auto; }
 .snap-side > .elbar { flex: none; border-bottom: 1px solid var(--line); }
-.tune-pop { position: absolute; top: 4px; left: 4px; right: auto; bottom: auto; width: 260px; z-index: 6; }
 @media (max-width: 300px) { .snap-follow .label { display: none; } }

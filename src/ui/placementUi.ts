@@ -1,6 +1,7 @@
 import type { WindowState } from '../shared/messages';
 import { PLACEMENT_LABEL, type Placement } from '../shared/placement';
 import { h, toast } from './dom';
+import { closePopover, openPopover } from './layer';
 import { saveDefaults } from './prefs';
 import { call } from './rpc';
 import { changed, state } from './state';
@@ -26,7 +27,7 @@ let busy = false;
 export async function choosePlacement(mode: Placement) {
   if (!state.init || busy) return;
   busy = true;
-  menuOpen = false;
+  closePopover();
   try {
     const w = await call('setPlacement', mode);
     applyWindowState(w);
@@ -45,31 +46,32 @@ export const toggleSnap = () => choosePlacement(currentPlacement() === 'snap' ? 
 /** Shift+D: Dock ↔ Float. */
 export const toggleDock = () => choosePlacement(currentPlacement() === 'dock' ? 'float' : 'dock');
 
-let menuOpen = false;
-document.addEventListener('mousedown', (e) => {
-  if (menuOpen && !(e.target as HTMLElement).closest?.('.placement')) {
-    menuOpen = false;
-    changed();
-  }
-});
+function openPlacementMenu() {
+  const cur = currentPlacement();
+  const modes: Placement[] = ['float', 'dock', 'snap'];
+  openPopover({
+    anchor: () => document.querySelector<HTMLElement>('.placement-btn'),
+    label: 'Window placement', role: 'menu', className: 'menu', align: 'end', focusFirst: true,
+    content: modes.map((m) =>
+      h('button', { class: m === cur ? 'menu-item on' : 'menu-item', role: 'menuitemradio', 'aria-checked': String(m === cur), title: HINT[m], onclick: () => choosePlacement(m) },
+        h('span', { class: 'menu-icon' }, ICON[m]), h('span', { class: 'grow' }, PLACEMENT_LABEL[m]), KEY[m] ? h('kbd', {}, KEY[m]) : null)),
+  });
+}
 
 /**
- * Float · Dock right · Snap to screen. An icon segmented control, or one button with a
- * small menu when space is tight (`compact`).
+ * Float · Dock right · Snap to screen. Three icon buttons when they fit; otherwise one
+ * button that opens a menu in the popover layer (`compact`).
  */
 export function placementControl(compact: boolean): HTMLElement {
   const cur = currentPlacement();
   const modes: Placement[] = ['float', 'dock', 'snap'];
   if (!compact) {
     return h('div', { class: 'seg icons placement', role: 'group', 'aria-label': 'Window placement' }, modes.map((m) =>
-      h('button', { class: m === cur ? 'on' : '', title: tip(m), 'aria-label': PLACEMENT_LABEL[m], 'aria-pressed': String(m === cur), onclick: () => choosePlacement(m) }, ICON[m])));
+      h('button', { class: m === cur ? 'on' : '', 'data-mode': m, title: tip(m), 'aria-label': PLACEMENT_LABEL[m], 'aria-pressed': String(m === cur), onclick: () => choosePlacement(m) }, ICON[m])));
   }
-  return h('div', { class: 'placement more-wrap' },
+  return h('div', { class: 'placement' },
     h('button', {
-      class: 'ghost icon', title: `Window: ${PLACEMENT_LABEL[cur]}`, 'aria-label': `Window placement: ${PLACEMENT_LABEL[cur]}`, 'aria-haspopup': 'menu', 'aria-expanded': String(menuOpen),
-      onclick: () => { menuOpen = !menuOpen; changed(); },
-    }, ICON[cur], h('span', { class: 'caret' }, '▾')),
-    menuOpen ? h('div', { class: 'menu', role: 'menu' }, modes.map((m) =>
-      h('button', { class: m === cur ? 'menu-item on' : 'menu-item', role: 'menuitemradio', 'aria-checked': String(m === cur), title: HINT[m], onclick: () => choosePlacement(m) },
-        h('span', { class: 'menu-icon' }, ICON[m]), h('span', { class: 'grow' }, PLACEMENT_LABEL[m]), KEY[m] ? h('kbd', {}, KEY[m]) : null))) : null);
+      class: 'ghost icon placement-btn', title: `Window: ${PLACEMENT_LABEL[cur]}`, 'aria-label': `Window placement: ${PLACEMENT_LABEL[cur]}`, 'aria-haspopup': 'menu',
+      onclick: () => (closePopover() ? undefined : openPlacementMenu()),
+    }, ICON[cur], h('span', { class: 'caret' }, '▾')));
 }

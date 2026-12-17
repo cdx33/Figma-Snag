@@ -7,6 +7,7 @@ import { PLATFORM_LABEL, type Snag } from '../shared/types';
 import { postWithToasts } from './comments';
 import { clear, copyText, h, modal, toast, toggle } from './dom';
 import { exportForClaude } from './exportZip';
+import { closePopover, openPopover } from './layer';
 import { call } from './rpc';
 import { openSnagForm } from './snagForm';
 import { changed, DEFAULT_FILTERS, state, type SnagFilters } from './state';
@@ -47,25 +48,27 @@ export function sevPill(s: Snag['severity']) {
   return h('span', { class: `sev sev-${m.tone}`, title: `${m.hint} (${s})` }, h('span', { class: 'sev-dot' }), m.word);
 }
 
-// ---------- ⋯ menu (state-driven so it survives re-renders) ----------
+// ---------- ⋯ menu (in the popover layer, so a scrolling list can't clip it) ----------
 
 let menuFor = '';
-let confirmDelete = '';
-const closeMenu = () => {
-  if (!menuFor) return;
-  menuFor = '';
-  confirmDelete = '';
-  changed();
-};
-document.addEventListener('mousedown', (e) => {
-  if (menuFor && !(e.target as HTMLElement).closest?.('.menu, .more-btn')) closeMenu();
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && menuFor) {
-    e.stopPropagation();
-    closeMenu();
+
+function openMenu(s: Snag, btn: HTMLElement) {
+  if (menuFor === s.id) {
+    closePopover();
+    return;
   }
-}, true);
+  const anchor = () => (btn.isConnected ? btn : document.querySelector<HTMLElement>(`.more-btn[data-snag="${s.id}"]`));
+  menuFor = s.id;
+  const pop = openPopover({
+    anchor, label: `Actions for ${s.id}`, role: 'menu', className: 'menu', focusFirst: true, content: [],
+    onClose: () => { menuFor = ''; changed(); },
+  });
+  const close = () => pop.close();
+  const showMenu = () => pop.setContent(menuItems(s, close, showConfirm));
+  const showConfirm = () => pop.setContent(confirmItems(s, close, showMenu));
+  showMenu();
+  changed();
+}
 
 async function selectInFigma(s: Snag) {
   try {
@@ -75,17 +78,19 @@ async function selectInFigma(s: Snag) {
   }
 }
 
-function menu(s: Snag) {
-  const item = (label: string, run: () => void, cls = '') => h('button', { class: `menu-item ${cls}`, role: 'menuitem', onclick: () => { menuFor = ''; run(); changed(); } }, label);
+function confirmItems(s: Snag, close: () => void, back: () => void): Node[] {
+  return [
+    h('div', { class: 'menu-note' }, `Delete ${s.id}? This can’t be undone.`),
+    h('div', { class: 'row', style: 'padding:4px 6px' },
+      h('button', { class: 'danger', onclick: async () => { close(); await call('deleteSnag', s.id); toast(`${s.id} deleted`); reloadSnags(); } }, 'Delete'),
+      h('button', { class: 'ghost', onclick: back }, 'Keep')),
+  ];
+}
+
+function menuItems(s: Snag, close: () => void, askDelete: () => void): Node[] {
+  const item = (label: string, run: () => void, cls = '') => h('button', { class: `menu-item ${cls}`, role: 'menuitem', onclick: () => { close(); run(); } }, label);
   const link = figmaNodeLink(state.init?.fileKey, s.element.nodeId);
-  if (confirmDelete === s.id) {
-    return h('div', { class: 'menu', role: 'menu' },
-      h('div', { class: 'menu-note' }, `Delete ${s.id}? This can’t be undone.`),
-      h('div', { class: 'row', style: 'padding:4px 6px' },
-        h('button', { class: 'danger', onclick: async () => { menuFor = ''; confirmDelete = ''; await call('deleteSnag', s.id); toast(`${s.id} deleted`); reloadSnags(); } }, 'Delete'),
-        h('button', { class: 'ghost', onclick: () => { confirmDelete = ''; changed(); } }, 'Keep')));
-  }
-  return h('div', { class: 'menu', role: 'menu' },
+  return [
     item('Edit', () => openSnagForm({ kind: 'edit', snag: s }, reloadSnags)),
     item(s.status === 'open' ? 'Resolve' : 'Reopen', async () => {
       await call('updateSnag', s.id, { status: s.status === 'open' ? 'resolved' : 'open' });
@@ -102,7 +107,8 @@ function menu(s: Snag) {
       postWithToasts(s, `${s.id} · `, reloadSnags);
     }) : null,
     h('div', { class: 'menu-sep' }),
-    h('button', { class: 'menu-item danger', role: 'menuitem', onclick: () => { confirmDelete = s.id; changed(); } }, 'Delete…'));
+    h('button', { class: 'menu-item danger', role: 'menuitem', onclick: askDelete }, 'Delete…'),
+  ].filter((n) => n !== null) as Node[];
 }
 
 export function snagCard(s: Snag): HTMLElement {
@@ -120,12 +126,11 @@ export function snagCard(s: Snag): HTMLElement {
     h('span', { class: 'grow' }),
     s.status === 'resolved' ? h('span', { class: 'badge' }, 'Resolved') : null,
     s.commentId ? h('span', { class: 'muted', title: 'Posted as a Figma comment', 'aria-label': 'Posted as a Figma comment' }, '💬') : null,
-    h('span', { class: 'more-wrap', onclick: (e: Event) => e.stopPropagation() },
-      h('button', {
-        class: 'ghost icon more-btn', 'aria-label': `Actions for ${s.id}`, 'aria-haspopup': 'menu', 'aria-expanded': String(menuFor === s.id),
-        onclick: () => { menuFor = menuFor === s.id ? '' : s.id; confirmDelete = ''; changed(); },
-      }, '⋯'),
-      menuFor === s.id ? menu(s) : null)),
+    h('button', {
+      class: 'ghost icon more-btn', 'data-snag': s.id, 'aria-label': `Actions for ${s.id}`, 'aria-haspopup': 'menu', 'aria-expanded': String(menuFor === s.id),
+      onclick: (e: Event) => { e.stopPropagation(); openMenu(s, e.currentTarget as HTMLElement); },
+      onkeydown: (e: KeyboardEvent) => e.stopPropagation(),
+    }, '⋯')),
   h('div', { class: 'snag-text' }, s.text),
   s.expected || s.measured ? h('div', { class: 'small muted ellipsis' },
     s.expected ? `Expected ${s.expected}` : '', s.expected && s.measured ? ' · ' : '', s.measured ? `Measured ${measuredText(s.measured)}` : '') : null);

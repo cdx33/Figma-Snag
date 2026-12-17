@@ -1,10 +1,10 @@
 import { clampSize, DEFAULT_SIZE, dockRect, isInside, type Rect } from '../shared/layout';
 import type { WindowState } from '../shared/messages';
 import {
-  afterSnapFailure, besideRect, isPrecise, resizeSnapView, SNAP_MESSAGES, snapLayout, switchPlacement,
+  afterSnapFailure, besideRect, CHROME_DEFAULT, clampSnapShift, isPrecise, resizeSnapView, SNAP_MESSAGES, snapLayout, switchPlacement,
   type Geometry, type Offset, type Placement, type PlacementState, type Size, type SnapView,
 } from '../shared/placement';
-import { forget, loadSizes, minSizeFor, remember, type SizeMemory } from '../shared/resize';
+import { forget, keepInside, loadSizes, minSizeFor, remember, type SizeMemory } from '../shared/resize';
 import { findScreen } from '../shared/tree';
 
 const LEGACY_SIZE_KEY = 'ui-size'; // v2: Float size only
@@ -121,18 +121,72 @@ export class WindowManager {
     figma.clientStorage.setAsync(SIZES_KEY, this.sizes);
   }
 
-  /** Resize from the handles: remembered per placement. */
-  resize(width: number, height: number): WindowState {
-    const min = minSizeFor(this.state.mode);
-    const c = (v: number, lo: number) => Math.round(Math.min(4000, Math.max(lo, Number.isFinite(v) ? v : lo)));
-    const s = { width: c(width, min.width), height: c(height, min.height) };
-    figma.ui.resize(s.width, s.height);
-    this.size = s;
+  /** Where the window was when the current drag started (canvas), and the Snap panes then. */
+  private drag?: { pos?: Pos; view?: SnapView };
+
+  resizeStart() {
+    this.drag = { pos: readPos()?.canvas, view: this.view ? { ...this.view } : undefined };
+  }
+
+  resizeEnd() {
+    this.drag = undefined;
+  }
+
+  /**
+   * Resize from the handles, remembered per placement. `shift` = how far the left/top edge
+   * moved since resizeStart (px): the window is resized and moved in the same tick.
+   *
+   * Figma keeps plugin windows inside the canvas. A window against the right (or bottom)
+   * edge therefore can't grow that way: the growth is capped or hidden under the side
+   * panel. So Float and Dock windows are shifted left/up to stay inside the canvas.
+   */
+  resize(width: number, height: number, shift: { x: number; y: number } = { x: 0, y: 0 }): WindowState & { origin?: Pos } {
     const mode = this.state.mode;
+    const min = minSizeFor(mode);
+    const c = (v: number, lo: number) => Math.round(Math.min(4000, Math.max(lo, Number.isFinite(v) ? v : lo)));
+    let s = { width: c(width, min.width), height: c(height, min.height) };
+    let sh = { x: Number.isFinite(shift.x) ? shift.x : 0, y: Number.isFinite(shift.y) ? shift.y : 0 };
+    const z = figma.viewport.zoom > 0 ? figma.viewport.zoom : 1;
+    const vp = figma.viewport.bounds;
+    const base = this.drag?.pos ?? readPos()?.canvas;
+    const baseView = this.drag?.view ?? this.view;
     let message: string | undefined;
-    if (mode === 'snap' && this.view) {
+
+    if (mode === 'snap' && baseView) {
+      // Left/top drags scroll the panes by the same amount: the design stays over the frame.
+      const cl = clampSnapShift(baseView, s, sh);
+      s = { width: Math.max(min.width, cl.size.width), height: Math.max(min.height, cl.size.height) };
+      sh = cl.shift;
+      if (base) {
+        // Snap can't shift sideways to make room: cap the size to the canvas instead.
+        const x = base.x + sh.x / z, y = base.y + sh.y / z;
+        const roomW = Math.floor((vp.x + vp.width - x) * z - 2 * CHROME_DEFAULT.border);
+        const roomH = Math.floor((vp.y + vp.height - y) * z - CHROME_DEFAULT.titleBar - CHROME_DEFAULT.border);
+        s = { width: Math.max(min.width, Math.min(s.width, roomW)), height: Math.max(min.height, Math.min(s.height, roomH)) };
+      }
+    }
+
+    let origin: Pos | undefined;
+    if (base) {
+      let pos = { x: base.x + sh.x / z, y: base.y + sh.y / z };
+      if (mode !== 'snap') pos = keepInside(pos, s, vp, z, CHROME_DEFAULT);
+      const cur = readPos()?.canvas ?? base;
+      const moved = Math.abs(cur.x - pos.x) * z > 0.5 || Math.abs(cur.y - pos.y) * z > 0.5;
+      // Growing towards the top-left: move first, so Figma never sees the window poke out
+      // of the canvas (it would cap the size). Shrinking: resize first, then move.
+      const growsLeftUp = pos.x < cur.x || pos.y < cur.y;
+      if (moved && growsLeftUp) moveTo(pos);
+      figma.ui.resize(s.width, s.height);
+      if (moved && !growsLeftUp) moveTo(pos);
+      origin = { x: Math.round((pos.x - base.x) * z), y: Math.round((pos.y - base.y) * z) };
+    } else {
+      figma.ui.resize(s.width, s.height);
+    }
+    this.size = s;
+
+    if (mode === 'snap' && baseView) {
       // Keep the scale; panes clip and scroll. The remembered size caps later snaps (panes only).
-      this.view = resizeSnapView(this.view, s);
+      this.view = resizeSnapView(baseView, s, sh);
       const sideW = this.view.side === 'beside' ? this.view.sideW : 0;
       this.sizes = remember(this.sizes, 'snap', { width: s.width - sideW, height: s.height });
       if (this.follow) {
@@ -145,7 +199,7 @@ export class WindowManager {
     }
     this.saveSizes();
     if (mode !== 'float') this.expectedWindow = readPos()?.window;
-    return this.windowState(message);
+    return { ...this.windowState(message), origin };
   }
 
   /** Double-click on the grip: back to the default size for this placement. */

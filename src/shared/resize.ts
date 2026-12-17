@@ -1,15 +1,52 @@
 import { MIN_SIZE } from './layout';
 import { HEADER_H, MIN_PANE_H, type Placement, type Size } from './placement';
 
-export type Edge = 'right' | 'bottom' | 'corner';
+/** Which edge or corner is dragged: compass directions (n = top, w = left). */
+export type Dir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+export const DIRS: Dir[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 
-/** New window size for a drag on `edge` by `delta` px, clamped to the minimum (320×480). */
-export function resizeFrom(start: Size, delta: { dx: number; dy: number }, edge: Edge, min: Size = MIN_SIZE, max: Size = { width: 4000, height: 4000 }): Size {
+export interface DragResult extends Size {
+  /** How far the left / top edge moved (px, right/down positive). The opposite edge stays put. */
+  shiftX: number;
+  shiftY: number;
+}
+
+/**
+ * New window size (and left/top shift) for dragging `dir` by `delta` px from `start`.
+ * The shift is derived from the clamped size, so at the minimum the window doesn't walk.
+ */
+export function dragResize(start: Size, delta: { dx: number; dy: number }, dir: Dir, min: Size = MIN_SIZE, max: Size = { width: 4000, height: 4000 }): DragResult {
   const c = (v: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, v)));
-  return {
-    width: edge === 'bottom' ? start.width : c(start.width + delta.dx, min.width, max.width),
-    height: edge === 'right' ? start.height : c(start.height + delta.dy, min.height, max.height),
-  };
+  const dx = Number.isFinite(delta.dx) ? delta.dx : 0, dy = Number.isFinite(delta.dy) ? delta.dy : 0;
+  let width = start.width, height = start.height, shiftX = 0, shiftY = 0;
+  if (dir.includes('e')) width = c(start.width + dx, min.width, max.width);
+  if (dir.includes('w')) {
+    width = c(start.width - dx, min.width, max.width);
+    shiftX = start.width - width;
+  }
+  if (dir.includes('s')) height = c(start.height + dy, min.height, max.height);
+  if (dir.includes('n')) {
+    height = c(start.height - dy, min.height, max.height);
+    shiftY = start.height - height;
+  }
+  return { width, height, shiftX, shiftY };
+}
+
+export const CURSOR: Record<Dir, string> = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' };
+
+/**
+ * Figma keeps plugin windows inside the canvas: a window touching the right/bottom edge
+ * can't grow that way (its growth is capped or hidden under the side panel). Shift the
+ * window left/up so the whole window — size plus chrome — stays inside `viewport`.
+ * Positions are canvas units; sizes and chrome are screen px.
+ */
+export function keepInside(pos: { x: number; y: number }, size: Size, viewport: { x: number; y: number; width: number; height: number }, zoom: number, chrome = { titleBar: 40, border: 1 }): { x: number; y: number } {
+  const z = zoom > 0 ? zoom : 1;
+  const w = (size.width + 2 * chrome.border) / z, hgt = (size.height + chrome.titleBar + chrome.border) / z;
+  const r = viewport.x + viewport.width, b = viewport.y + viewport.height;
+  const x = pos.x + w > r ? r - w : pos.x;
+  const y = pos.y + hgt > b ? b - hgt : pos.y;
+  return { x: Math.max(viewport.x, x), y: Math.max(viewport.y, y) };
 }
 
 /**

@@ -1,4 +1,5 @@
 import { h, MOD } from './dom';
+import { openPopover, type Popover } from './layer';
 
 /** One table for the ? popover and the README. Handlers live in ui.ts / snagForm.ts. */
 export const SHORTCUTS: [string, string][] = [
@@ -22,30 +23,26 @@ export function shortcutList(): HTMLElement {
   return h('div', { class: 'kv shortcuts' }, SHORTCUTS.flatMap(([k, v]) => [h('div', {}, h('kbd', {}, k)), h('div', { class: 'muted' }, v)]));
 }
 
-let pop: HTMLElement | null = null;
-export function toggleShortcuts(anchor?: HTMLElement) {
+let pop: Popover | null = null;
+/** "?" popover, in the top-level layer under the header's ? button. */
+export function toggleShortcuts(_anchor?: HTMLElement) {
   if (pop) {
     closeShortcuts();
     return;
   }
-  pop = h('div', { class: 'popover shortcuts-pop', role: 'dialog', 'aria-label': 'Keyboard shortcuts' },
-    h('div', { class: 'row between' }, h('b', {}, 'Keyboard shortcuts'), h('button', { class: 'ghost icon', 'aria-label': 'Close', onclick: closeShortcuts }, '✕')),
-    shortcutList());
-  document.body.append(pop);
-  if (anchor) {
-    const r = anchor.getBoundingClientRect();
-    pop.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
-    pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
-  }
-  setTimeout(() => document.addEventListener('mousedown', outside, true), 0);
-}
-function outside(e: MouseEvent) {
-  if (pop && !pop.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.help-btn')) closeShortcuts();
+  pop = openPopover({
+    anchor: () => document.querySelector<HTMLElement>('.help-btn'),
+    label: 'Keyboard shortcuts',
+    className: 'shortcuts-pop',
+    content: [
+      h('div', { class: 'row between' }, h('b', {}, 'Keyboard shortcuts'), h('button', { class: 'ghost icon', 'aria-label': 'Close', onclick: () => closeShortcuts() }, '✕')),
+      shortcutList(),
+    ],
+    onClose: () => { pop = null; },
+  });
 }
 export function closeShortcuts(): boolean {
   if (!pop) return false;
-  pop.remove();
-  pop = null;
-  document.removeEventListener('mousedown', outside, true);
+  pop.close();
   return true;
 }

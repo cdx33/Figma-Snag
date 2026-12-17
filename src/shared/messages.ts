@@ -68,9 +68,14 @@ export interface Rpc {
   setStorageMode(mode: StorageMode, move: boolean): { moved: number };
   /**
    * Resizes (clamped to 320×480) and remembers the size for the current placement.
+   * `shift`: px the left/top edge moved since resizeStart (left/top handles move the window).
+   * Returns `origin`: how far the window actually moved (px), incl. keeping it on the canvas.
    * In Snap this turns Follow off and returns the recomputed panes.
    */
-  resize(width: number, height: number): WindowState;
+  resize(width: number, height: number, shift?: { x: number; y: number }): WindowState & { origin?: { x: number; y: number } };
+  /** A resize drag starts / ends: the main thread remembers the window's start position. */
+  resizeStart(): void;
+  resizeEnd(): void;
   /** Forgets the current placement's size and applies its default. */
   resetSize(): WindowState;
   /** Snap: the Snags/Settings column opened or closed; widens the window when there's room. */

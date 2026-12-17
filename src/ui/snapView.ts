@@ -3,6 +3,7 @@ import { PLATFORM_LABEL } from '../shared/types';
 import { acceptScreenshotFile, chooseFile, drawRegion, isPicking, pickAt } from './compare';
 import { clear, ensureChildren, h, MOD } from './dom';
 import { saveDefaults } from './prefs';
+import { openPopover, type Popover } from './layer';
 import { applyWindowState } from './placementUi';
 import { call } from './rpc';
 import { changed, state } from './state';
@@ -26,7 +27,8 @@ let lastViewSig = '';
 
 function scroll(v: SnapView) {
   const f = state.frame!;
-  const maxX = Math.max(0, f.width * v.scale - Math.max(1, v.designW)), maxY = Math.max(0, f.height * v.scale - v.paneH);
+  // The main thread's scroll keeps the design over the frame: never clamp below it.
+  const maxX = Math.max(v.scrollX, f.width * v.scale - Math.max(1, v.designW)), maxY = Math.max(v.scrollY, f.height * v.scale - v.paneH);
   const x = Math.min(maxX, Math.max(0, v.scrollX + user.x)), y = Math.min(maxY, Math.max(0, v.scrollY + user.y));
   return { x, y };
 }
@@ -106,9 +108,9 @@ document.addEventListener('keydown', (e) => {
   }
 }, true);
 
-function tunePopover() {
+function tuneContent(): Node[] {
   const o = state.defaults.snapOffset;
-  return h('div', { class: 'popover tune-pop', role: 'dialog', 'aria-label': 'Fine-tune snap' },
+  return [
     h('div', { class: 'row between' }, h('b', {}, 'Fine-tune snap'), h('button', { class: 'ghost icon', 'aria-label': 'Done', onclick: () => { tuning = false; changed(); } }, '✕')),
     h('div', { class: 'muted' }, 'If the design pane sits a few pixels off the frame on the canvas, nudge it with the arrow keys (Shift = 5 px) until the edges line up. Saved for this computer.'),
     h('div', { class: 'row' },
@@ -119,7 +121,31 @@ function tunePopover() {
       h('button', { class: 'icon', 'aria-label': 'Down', onclick: () => nudgeOffset(0, 1) }, '↓'),
       h('button', { class: 'icon', 'aria-label': 'Right', onclick: () => nudgeOffset(1, 0) }, '→')),
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => nudgeOffset(0, 0, true) }, 'Reset'), h('span', { class: 'grow' }),
-      h('button', { class: 'primary', onclick: () => { tuning = false; changed(); } }, 'Done')));
+      h('button', { class: 'primary', onclick: () => { tuning = false; changed(); } }, 'Done')),
+  ];
+}
+
+let tunePop: Popover | null = null;
+let tuneSig = '';
+/** The Fine-tune popover lives in the popover layer, under the header's ◎ button. */
+function syncTunePopover() {
+  if (!tuning) {
+    tunePop?.close();
+    tunePop = null;
+    return;
+  }
+  const sig = `${state.defaults.snapOffset.dx},${state.defaults.snapOffset.dy}`;
+  if (!tunePop) {
+    tuneSig = sig;
+    tunePop = openPopover({
+      anchor: () => document.querySelector<HTMLElement>('.hdr [aria-label=Fine-tune]'),
+      label: 'Fine-tune snap', className: 'tune-pop', align: 'start', content: tuneContent(),
+      onClose: () => { tunePop = null; if (tuning) { tuning = false; changed(); } },
+    });
+  } else if (sig !== tuneSig) {
+    tuneSig = sig;
+    tunePop.setContent(tuneContent());
+  }
 }
 
 export const isTuning = () => tuning;
@@ -147,12 +173,6 @@ export function renderSnapView(sideContent: HTMLElement[] | null): HTMLElement {
     ensureChildren(side, sideContent);
     if (side.parentNode !== root) root.append(side);
   } else side.remove();
-  const pop = root.querySelector('.tune-pop');
-  if (tuning) {
-    const next = tunePopover();
-    if (pop) pop.replaceWith(next);
-    else root.append(next);
-  } else pop?.remove();
   return root;
 }
 
@@ -161,4 +181,10 @@ export function stopTuning() {
   tuning = false;
   changed();
   return true;
+}
+
+/** After each render (the ◎ anchor exists only once the header is rendered). */
+export function afterRenderSnap() {
+  if (state.init?.window.mode !== 'snap') tuning = false;
+  syncTunePopover();
 }

@@ -189,7 +189,9 @@ const rpc: { [K in keyof Rpc]: (...args: Parameters<Rpc[K]>) => Promise<ReturnTy
     initData.storageMode = mode;
     return { moved };
   },
-  resize: (width, height) => win.resize(width, height),
+  resize: (width, height, shift) => win.resize(width, height, shift),
+  resizeStart: () => win.resizeStart(),
+  resizeEnd: () => win.resizeEnd(),
   resetSize: () => win.resetSize(),
   setSnapSide: (open) => win.setSnapSide(open),
   setPlacement: (mode) => win.setPlacement(mode),

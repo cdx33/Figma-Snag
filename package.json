@@ -7,11 +7,14 @@
   "scripts": {
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tests/ui",
+    "test": "vitest run",
+    "test:ui": "npm run build && playwright test -c tests/ui"
   },
   "devDependencies": {
     "@figma/plugin-typings": "^1.143.0",
+    "@playwright/test": "1.63.0",
+    "@types/node": "^22.20.8",
     "esbuild": "^0.28.2",
     "jszip": "^3.10.2",
     "typescript": "^7.0.2",

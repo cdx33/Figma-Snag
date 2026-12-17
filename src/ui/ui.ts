@@ -11,7 +11,8 @@ import { closeShortcuts, toggleShortcuts } from './shortcuts';
 import { applyWindowState, toggleDock, toggleSnap } from './placementUi';
 import { renderSidePanel } from './sidePanel';
 import { installResizeHandles } from './resize';
-import { renderSnapView, stopTuning } from './snapView';
+import { afterRenderSnap, renderSnapView, stopTuning } from './snapView';
+import { placePopovers } from './layer';
 import { openSnagForm } from './snagForm';
 import { reloadSnags, renderSnags } from './snags';
 import { changed, state, subscribe } from './state';
@@ -35,6 +36,12 @@ function syncSnapSide() {
 }
 
 function render() {
+  renderInner();
+  afterRenderSnap();
+  placePopovers();
+}
+
+function renderInner() {
   const header = renderHeader(addSnag);
   if (!state.init) {
     ensureChildren(top, [header]);
@@ -67,13 +74,13 @@ function render() {
 subscribe(render);
 
 // Responsive: ≥ 640 px puts the preview left and details right.
-let compactHeader = window.innerWidth < 400;
+// Any width change re-renders: the header checks whether the full placement control fits.
+let lastWidth = window.innerWidth;
 new ResizeObserver(() => {
   const wide = layoutFor(window.innerWidth) === 'split';
-  const compact = window.innerWidth < 400; // placement control collapses into a menu
-  if (wide !== state.wide || compact !== compactHeader) {
+  if (wide !== state.wide || window.innerWidth !== lastWidth) {
     state.wide = wide;
-    compactHeader = compact;
+    lastWidth = window.innerWidth;
     changed();
   }
 }).observe(document.body);

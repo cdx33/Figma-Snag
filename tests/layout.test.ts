@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampSize, dockRect, elementName, isInside, layoutFor, regionsFor, shortPath } from '../src/shared/layout';
+import { clampSize, dockRect, elementName, isInside, layoutFor, placePopover, regionsFor, shortPath } from '../src/shared/layout';
 
 describe('layout breakpoints', () => {
   it('stacks below 640 px and splits from 640 px', () => {
@@ -18,12 +18,13 @@ describe('layout breakpoints', () => {
 });
 
 describe('dock right', () => {
-  it('is 380 px wide, viewport tall, at the right edge (zoom 1)', () => {
-    expect(dockRect({ x: 0, y: 0, width: 1200, height: 800 }, 1)).toEqual({ x: 820, y: 0, width: 380, height: 800 });
+  it('is 380 px wide and as tall as the canvas — window chrome included — at the right edge (zoom 1)', () => {
+    // 40 px title bar + 1 px bottom border, 1 px border each side, all inside the canvas.
+    expect(dockRect({ x: 0, y: 0, width: 1200, height: 800 }, 1)).toEqual({ x: 1200 - 382, y: 0, width: 380, height: 800 - 41 });
   });
   it('converts screen px to canvas units at zoom 2', () => {
     // 600×400 canvas units visible at zoom 2 = 1200×800 px on screen.
-    expect(dockRect({ x: 100, y: 50, width: 600, height: 400 }, 2)).toEqual({ x: 100 + 600 - 190, y: 50, width: 380, height: 800 });
+    expect(dockRect({ x: 100, y: 50, width: 600, height: 400 }, 2)).toEqual({ x: 100 + 600 - 191, y: 50, width: 380, height: 800 - 41 });
   });
   it('keeps the minimum height on small screens', () => {
     expect(dockRect({ x: 0, y: 0, width: 1000, height: 300 }, 1).height).toBe(480);
@@ -75,5 +76,28 @@ describe('regionsFor — the same header everywhere', () => {
     expect(regionsFor({ mode: 'float', tab: 'compare', view: 'settings', wide: false })).toMatchObject({ main: 'settings', elementBar: false });
     expect(regionsFor({ mode: 'dock', tab: 'compare', view: 'main', wide: true })).toMatchObject({ main: 'compare', side: 'spec', elementBar: true });
     expect(regionsFor({ mode: 'float', tab: 'snags', view: 'main', wide: false })).toMatchObject({ main: 'snags', side: 'none' });
+  });
+});
+
+describe('placePopover — always inside the window', () => {
+  const vp = { width: 360, height: 600 };
+  it('opens below a header button, aligned to its end edge', () => {
+    const p = placePopover({ x: 300, y: 40, width: 26, height: 26 }, { width: 280, height: 300 }, vp);
+    expect(p).toMatchObject({ side: 'below', top: 70, left: 326 - 280 });
+  });
+  it('clamps horizontally and narrows to the window', () => {
+    expect(placePopover({ x: 4, y: 40, width: 26, height: 26 }, { width: 280, height: 100 }, vp).left).toBe(8);
+    const p = placePopover({ x: 300, y: 40, width: 26, height: 26 }, { width: 500, height: 100 }, { width: 320, height: 600 });
+    expect(p.width).toBe(304);
+    expect(p.left).toBe(8);
+  });
+  it('flips above when there is more room above; caps the height to the free space', () => {
+    const p = placePopover({ x: 100, y: 500, width: 30, height: 24 }, { width: 200, height: 300 }, vp);
+    expect(p.side).toBe('above');
+    expect(p.top).toBeGreaterThanOrEqual(8);
+    expect(p.top + Math.min(300, p.maxHeight)).toBeLessThanOrEqual(500);
+    const tall = placePopover({ x: 300, y: 40, width: 26, height: 26 }, { width: 280, height: 900 }, vp);
+    expect(tall.side).toBe('below');
+    expect(tall.top + tall.maxHeight).toBeLessThanOrEqual(600 - 8);
   });
 });

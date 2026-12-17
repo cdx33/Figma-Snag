@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  afterSnapFailure, besideRect, CHROME_DEFAULT, isPrecise, MIN_BUILD, resolveOpenPlacement, HEADER_H, resizeSnapView, SIDE_W, snapLayout, switchPlacement,
+  afterSnapFailure, besideRect, clampSnapShift, CHROME_DEFAULT, isPrecise, MIN_BUILD, resolveOpenPlacement, HEADER_H, resizeSnapView, SIDE_W, snapLayout, switchPlacement,
   type PlacementState,
 } from '../src/shared/placement';
 
@@ -166,6 +166,30 @@ describe('resizeSnapView — scrolls instead of shrinking', () => {
     const tight = resizeSnapView(open, { width: 700, height: 600 });
     expect(tight.side).toBe('overlay');
     expect(tight.designW + tight.buildW).toBe(700);
+  });
+});
+
+describe('Snap: left/top drags keep the design over the frame', () => {
+  const clipped = { ...ok(snapLayout({ frame: { ...FRAME, y: 400 }, viewport: { ...VP, height: 4000 }, zoom: 1 })).view, scrollX: 40, scrollY: 100 };
+
+  it('shrinking from the left scrolls by the same amount', () => {
+    const v = resizeSnapView(clipped, { width: 700, height: 600 }, { x: 50, y: 0 });
+    expect(v.scrollX).toBe(90);
+    expect(v.scale).toBe(clipped.scale);
+    expect(v.designW).toBe(375 - 90);
+  });
+
+  it('growing left/up is limited to the clipped part of the frame', () => {
+    const r = clampSnapShift(clipped, { width: 900, height: 700 }, { x: -70, y: -150 });
+    expect(r.shift).toEqual({ x: -40, y: -100 });
+    expect(r.size).toEqual({ width: 870, height: 650 });
+    const v = resizeSnapView(clipped, r.size, r.shift);
+    expect(v.scrollX).toBe(0);
+    expect(v.scrollY).toBe(0);
+  });
+
+  it('within limits nothing is clamped', () => {
+    expect(clampSnapShift(clipped, { width: 700, height: 600 }, { x: -10, y: 20 })).toEqual({ size: { width: 700, height: 600 }, shift: { x: -10, y: 20 } });
   });
 });
 

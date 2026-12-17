@@ -54,9 +54,17 @@ export interface SnapView {
   /** How much of the frame is clipped at the left/top (px at `scale`). */
   scrollX: number;
   scrollY: number;
-  /** The whole frame at `scale` (px), so a resize can grow the design pane back. */
+  /** The whole frame at `scale` (px). */
   fullW: number;
   fullH: number;
+  /** The frame in design px (so the panes can be re-fitted to any window size). */
+  frameW: number;
+  frameH: number;
+  /**
+   * The user resized the snapped window: the panes are zoomed to fit (`scale` is no longer
+   * the canvas zoom) and no longer line up with the canvas until the next snap.
+   */
+  resized?: boolean;
   /** Snags / Settings column: added beside the build pane, drawn over it, or closed. */
   side: 'none' | 'beside' | 'overlay';
   sideW: number;
@@ -80,7 +88,8 @@ export const SNAP_MESSAGES = {
 /**
  * Where the plugin window goes so its design pane sits exactly over `frame`
  * (same scale as the canvas), with the build pane directly to its right and the
- * toolbar above. Clamped to the visible viewport; clipped parts become scroll offsets.
+ * toolbar above. The window is the frame's on-screen size (twice: design + build, plus the
+ * side column) — only the visible viewport limits it; clipped parts become scroll offsets.
  */
 export function snapLayout(input: {
   frame: Rect & { id?: string };
@@ -90,8 +99,6 @@ export function snapLayout(input: {
   offset?: Offset;
   /** Open the Snags / Settings column. */
   side?: boolean;
-  /** Remembered Snap size (panes only): the window is at most this big. */
-  cap?: Size;
 }): SnapResult {
   const { frame, viewport: vp } = input;
   const z = input.zoom > 0 ? input.zoom : 1;
@@ -116,8 +123,7 @@ export function snapLayout(input: {
 
   const roomW = (vr - x) * z - 2 * chrome.border;
   const roomH = (vb - y) * z - titleH - chrome.border;
-  const availW = input.cap ? Math.min(roomW, input.cap.width) : roomW;
-  const availH = input.cap ? Math.min(roomH, input.cap.height) : roomH;
+  const availW = roomW, availH = roomH;
   const designFull = fw - scrollX;
   const paneHFull = fh - scrollY;
   if (designFull <= 0 || paneHFull <= 0 || availW < MIN_PANE + MIN_BUILD || availH < HEADER_H + 80) {
@@ -144,6 +150,8 @@ export function snapLayout(input: {
     scrollY: r(scrollY),
     fullW: r(fw),
     fullH: r(fh),
+    frameW: frame.width,
+    frameH: frame.height,
     side,
     sideW: side === 'none' ? 0 : side === 'beside' ? SIDE_W : Math.min(SIDE_W, r(panesW)),
     header: HEADER_H,
@@ -154,42 +162,32 @@ export function snapLayout(input: {
 }
 
 /**
- * The user resized the Snap window: keep the scale and the design pane pinned to the
- * frame (it clips and scrolls rather than shrinking). The build pane gives way first,
- * down to MIN_BUILD; the side column turns into an overlay when there's no room beside.
+ * The user resized the snapped window: zoom both panes to fit it (design and build the same
+ * width, frame aspect ratio kept, nothing scrolled). The side column stays beside the panes
+ * while they keep SNAP_MIN_W, otherwise it's drawn over them.
  */
-export function resizeSnapView(view: SnapView, size: Size, shift: { x: number; y: number } = { x: 0, y: 0 }): SnapView {
+export function fitSnapView(view: SnapView, size: Size): SnapView {
   const W = Math.max(0, Math.round(size.width)), H = Math.max(0, Math.round(size.height));
-  // A left/top drag moved the panes' corner by `shift` px: scroll by the same amount so the
-  // design stays exactly over the frame (clampSnapShift keeps it within the frame).
-  const scrollX = Math.max(0, Math.round(view.scrollX + shift.x)), scrollY = Math.max(0, Math.round(view.scrollY + shift.y));
-  let side = view.side;
-  const designMax = Math.max(0, view.fullW - scrollX);
-  if (side === 'beside' && W - SIDE_W < Math.min(view.designW, designMax) + MIN_BUILD) side = 'overlay';
+  const side: SnapView['side'] = view.side === 'none' ? 'none' : W - SIDE_W >= SNAP_MIN_W ? 'beside' : 'overlay';
   const panesW = W - (side === 'beside' ? SIDE_W : 0);
-  const buildW = Math.min(panesW, Math.max(MIN_BUILD, panesW - designMax));
-  const designW = Math.max(0, panesW - buildW);
+  const designW = Math.floor(panesW / 2), buildW = panesW - designW;
+  const paneH = Math.max(0, H - view.header);
+  const fw = view.frameW > 0 ? view.frameW : 1, fh = view.frameH > 0 ? view.frameH : 1;
+  const scale = Math.max(0.01, Math.min(designW / fw, paneH / fh));
   return {
     ...view,
-    scrollX,
-    scrollY,
+    scale,
     designW,
-    buildW: panesW - designW,
-    paneH: Math.max(0, H - view.header),
+    buildW,
+    paneH,
+    scrollX: 0,
+    scrollY: 0,
+    fullW: Math.round(fw * scale),
+    fullH: Math.round(fh * scale),
     side,
     sideW: side === 'none' ? 0 : side === 'beside' ? SIDE_W : Math.min(SIDE_W, panesW),
+    resized: true,
   };
-}
-
-/**
- * Snap, left/top drag: the window may grow left/up only as far as the frame's clipped part
- * (scroll can't go below 0), and shrink only while some of the frame stays in view.
- * Returns the allowed shift and the size that goes with it.
- */
-export function clampSnapShift(view: SnapView, size: Size, shift: { x: number; y: number }): { size: Size; shift: { x: number; y: number } } {
-  const x = Math.min(Math.max(shift.x, -view.scrollX), Math.max(0, view.fullW - view.scrollX - 1));
-  const y = Math.min(Math.max(shift.y, -view.scrollY), Math.max(0, view.fullH - view.scrollY - 1));
-  return { size: { width: size.width - (x - shift.x), height: size.height - (y - shift.y) }, shift: { x, y } };
 }
 
 /** Did reposition land where asked? Compares in screen px. */

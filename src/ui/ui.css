@@ -272,6 +272,7 @@ body.resizing, body.resizing * { cursor: var(--resize-cursor) !important; }
 .snap-pane.pick canvas { cursor: crosshair; }
 .snap-drop { height: 100%; border-radius: 0; border-width: 0 0 0 1px; }
 .snap-note { padding: 8px; color: var(--fg2); }
+.resized-hint { position: absolute; top: 6px; left: 6px; z-index: 5; padding: 3px 8px; border-radius: 10px; background: rgba(30, 30, 30, 0.82); color: #fff; font-size: 11px; line-height: 16px; pointer-events: none; white-space: nowrap; max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; }
 /* Snags / Settings column: beside the build pane, or over it when there's no room. */
 .snap-side { flex: none; box-sizing: border-box; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--bg); border-left: 1px solid var(--line); }
 .snap-side.overlay { position: absolute; top: 0; right: 0; z-index: 5; box-shadow: -6px 0 18px rgba(0,0,0,.14); }

@@ -23,3 +23,7 @@ The compact placement menu appears only where the three buttons don't fit: Snap 
 **Snap alignment** (`snap-alignment.png`): the window is half transparent, and the frame on the canvas is outlined in red. The outline coincides with the design pane; a misalignment would show as a doubled edge.
 
 ![](snap-alignment.png)
+
+**Snap after a resize** (`snap-resized.png`): the window was dragged smaller, so both panes show the whole frame zoomed to fit, centred. The "Resized — press S or ↻ to re-snap" hint is shown, and Follow is off.
+
+![](snap-resized.png)

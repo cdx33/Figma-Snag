@@ -83,9 +83,10 @@ The header has one placement control next to the tabs: icons with tooltips, or a
 - **Float** ▭ (default): a normal window. The size and position are remembered.
 - **Dock right** ⇥ (Shift+D): about 380 px wide and as tall as the canvas, at its right edge. Going back to Float restores the previous size and position.
 - **Snap to screen** ⧉ (S): the window lies over the selected screen, with the header above the frame. The design pane covers the frame exactly, at the canvas zoom. The build screenshot pane sits directly to its right at the same scale.
+  - **Size:** every snap sizes the window to the frame as it is on screen now: twice the frame's width (design + build), plus the side column when it's open, by the frame's height plus the header. This covers the first snap, Re-snap ↻, S, a double-click on the grip, and every Follow re-snap. Zoom in and the next snap is bigger; zoom out and it's smaller. No remembered size limits it; only the visible canvas does.
   - **Snags** and **Settings** open as a 320 px column to the right of the build pane, so the design pane stays where it is. The selected-element bar sits at the top of that column. If there's no room on the canvas, the column is drawn over the build pane instead.
   - Frames bigger than the visible canvas are clamped to it. They keep the same scale, and the hidden part scrolls (mouse wheel scrolls both panes together). Near the right edge, the design pane gets narrower so the build pane keeps at least 160 px.
-  - **Follow** (Snap only): the plugin checks the canvas view every 250 ms. Once you stop panning or zooming for about 300 ms, it snaps again; selecting another screen re-snaps too. If you drag the window yourself, Follow turns off ("Follow paused"). Re-snap ↻ or turning Follow on lines it up again.
+  - **Follow** (Snap only): the plugin checks the canvas view every 100 ms. Once you stop panning or zooming for about 250 ms, it snaps again, so the window grows as you zoom in and shrinks as you zoom out. Selecting another screen re-snaps too. If you drag the window yourself, Follow turns off ("Follow paused"). Re-snap ↻ or turning Follow on lines it up again.
   - When Snap can't be applied, the window stays in Float and tells you why:
     - "Select a screen first."
     - "Zoom in to snap" (the frame is under 120 px wide on screen).
@@ -99,11 +100,11 @@ Drag any edge or corner of the window: 8 px strips on the four edges, 14 px squa
 
 - Figma keeps plugin windows on the canvas. A window against the right or bottom edge of the canvas therefore grows left or up instead: the plugin moves it while resizing.
 
-- Each placement remembers its own size: Float, Dock right and Snap are stored separately (`ui-sizes` in clientStorage).
-- **Snap**: resizing turns Follow off ("Follow off — window resized") and keeps the scale. A smaller window clips the panes and you scroll instead. The size you leave becomes a cap for later snaps.
-  - Left and top drags scroll the panes by the same amount, so the design stays exactly over the frame.
-  - The window can grow left or up only as far as the frame's clipped part.
-- **Double-click the grip** to reset the size for the current placement.
+- Float and Dock right each remember their own size (`ui-sizes` in clientStorage). Snap doesn't remember a size: it always sizes itself to the frame (a size saved by older versions is dropped).
+- **Snap**: resizing zooms both panes to fit the new window. The design and build panes stay the same width, each shows the whole frame centred, and the aspect ratio is kept.
+  - The panes no longer line up with the canvas. A small hint says "Resized — press S or ↻ to re-snap", and Follow turns off.
+  - The next snap (S, ↻, a double-click on the grip, or turning Follow on) fits the frame again. If Follow was on before you resized, it comes back on.
+- **Double-click the grip**: in Snap, re-snap; in Float and Dock right, reset the size.
 
 **How Snap lines up (offsets).** Every position is computed in canvas units, which is what `figma.ui.reposition()` and `figma.ui.getPosition().canvasSpace` use. Converting with `figma.viewport.bounds` and `zoom` that way means Figma's toolbar and side panels don't matter. Only the plugin window's own chrome sits between the window's position and the iframe, and plugin code can't measure it, so it uses documented defaults (in `src/shared/placement.ts`):
 
@@ -129,7 +130,7 @@ The window goes at `frame − (border, titleBar + header) / zoom`. If the design
 | + / − | Scale screenshot |
 | F | Fit width |
 | B | Skip status bar (iOS 47 pt, Android 24 dp) |
-| S | Snap to screen (again: Float) |
+| S | Snap to screen (again: Float; after resizing a snapped window: re-snap) |
 | Shift+D | Dock right (again: Float) |
 | ? | Show the shortcut list |
 
@@ -173,7 +174,7 @@ build.mjs             esbuild: code.js + a single inlined ui.html
 src/shared/           pure logic, unit-tested: spec, colour/ΔE, ids, storage (+ migration), severity, settings defaults,
                       Figma REST calls (comments, token test), export, geometry, layout
 src/code/main.ts      plugin main thread: selection, frame export, storage, navigation
-src/code/placement.ts window manager: Float / Dock right / Snap to screen, Follow, per-placement sizes
+src/code/placement.ts window manager: Float / Dock right / Snap to screen, Follow, Float/Dock sizes
 src/ui/               plugin UI (plain TypeScript, no framework; JSZip for the export)
 tests/                vitest unit tests
 ```

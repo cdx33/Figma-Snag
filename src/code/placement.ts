@@ -1,15 +1,18 @@
 import { clampSize, DEFAULT_SIZE, dockRect, isInside, type Rect } from '../shared/layout';
 import type { WindowState } from '../shared/messages';
 import {
-  afterSnapFailure, besideRect, CHROME_DEFAULT, clampSnapShift, isPrecise, resizeSnapView, SNAP_MESSAGES, snapLayout, switchPlacement,
-  type Geometry, type Offset, type Placement, type PlacementState, type Size, type SnapView,
+  afterSnapFailure, besideRect, CHROME_DEFAULT, fitSnapView, isPrecise, SNAP_MESSAGES, snapLayout, switchPlacement,
+  type Geometry, type Offset, type Placement, type PlacementState, type SnapView,
 } from '../shared/placement';
 import { forget, keepInside, loadSizes, minSizeFor, remember, type SizeMemory } from '../shared/resize';
 import { findScreen } from '../shared/tree';
 
 const LEGACY_SIZE_KEY = 'ui-size'; // v2: Float size only
-const SIZES_KEY = 'ui-sizes'; // SizeMemory: one size per placement
+const SIZES_KEY = 'ui-sizes'; // SizeMemory: Float and Dock sizes
 const POS_KEY = 'ui-pos';
+/** Follow: how often the canvas view is checked, and how long it must be still before a re-snap (ms). */
+const TICK_MS = 100;
+const FOLLOW_DEBOUNCE_MS = 250;
 const PLACEMENT_KEY = 'ui-placement'; // PlacementState: mode + saved Float geometry
 
 type Pos = { x: number; y: number };
@@ -62,8 +65,10 @@ export class WindowManager {
   follow = true;
   offset: Offset = { dx: 0, dy: 0 };
   view?: SnapView;
-  /** Sizes the user dragged each placement to (Snap's is a cap). */
+  /** Sizes the user dragged Float and Dock to. Snap always sizes itself to the frame. */
   sizes: SizeMemory = {};
+  /** Follow was on when the user resized the snapped window: turn it back on at the next snap. */
+  private resumeFollow = false;
   /** Snap: Snags/Settings column open. */
   private side = false;
   private snappedFrame = '';
@@ -133,43 +138,30 @@ export class WindowManager {
   }
 
   /**
-   * Resize from the handles, remembered per placement. `shift` = how far the left/top edge
-   * moved since resizeStart (px): the window is resized and moved in the same tick.
+   * Resize from the handles. `shift` = how far the left/top edge moved since resizeStart
+   * (px): the window is resized and moved in the same tick.
    *
    * Figma keeps plugin windows inside the canvas. A window against the right (or bottom)
    * edge therefore can't grow that way: the growth is capped or hidden under the side
-   * panel. So Float and Dock windows are shifted left/up to stay inside the canvas.
+   * panel. So the window is shifted left/up to stay inside the canvas.
+   *
+   * Float / Dock: the size is remembered. Snap: both panes are zoomed to fit the new size
+   * ("Resized") and Follow turns off; the next snap sizes the window to the frame again.
    */
   resize(width: number, height: number, shift: { x: number; y: number } = { x: 0, y: 0 }): WindowState & { origin?: Pos } {
     const mode = this.state.mode;
     const min = minSizeFor(mode);
     const c = (v: number, lo: number) => Math.round(Math.min(4000, Math.max(lo, Number.isFinite(v) ? v : lo)));
-    let s = { width: c(width, min.width), height: c(height, min.height) };
-    let sh = { x: Number.isFinite(shift.x) ? shift.x : 0, y: Number.isFinite(shift.y) ? shift.y : 0 };
+    const s = { width: c(width, min.width), height: c(height, min.height) };
+    const sh = { x: Number.isFinite(shift.x) ? shift.x : 0, y: Number.isFinite(shift.y) ? shift.y : 0 };
     const z = figma.viewport.zoom > 0 ? figma.viewport.zoom : 1;
     const vp = figma.viewport.bounds;
     const base = this.drag?.pos ?? readPos()?.canvas;
     const baseView = this.drag?.view ?? this.view;
-    let message: string | undefined;
-
-    if (mode === 'snap' && baseView) {
-      // Left/top drags scroll the panes by the same amount: the design stays over the frame.
-      const cl = clampSnapShift(baseView, s, sh);
-      s = { width: Math.max(min.width, cl.size.width), height: Math.max(min.height, cl.size.height) };
-      sh = cl.shift;
-      if (base) {
-        // Snap can't shift sideways to make room: cap the size to the canvas instead.
-        const x = base.x + sh.x / z, y = base.y + sh.y / z;
-        const roomW = Math.floor((vp.x + vp.width - x) * z - 2 * CHROME_DEFAULT.border);
-        const roomH = Math.floor((vp.y + vp.height - y) * z - CHROME_DEFAULT.titleBar - CHROME_DEFAULT.border);
-        s = { width: Math.max(min.width, Math.min(s.width, roomW)), height: Math.max(min.height, Math.min(s.height, roomH)) };
-      }
-    }
 
     let origin: Pos | undefined;
     if (base) {
-      let pos = { x: base.x + sh.x / z, y: base.y + sh.y / z };
-      if (mode !== 'snap') pos = keepInside(pos, s, vp, z, CHROME_DEFAULT);
+      const pos = keepInside({ x: base.x + sh.x / z, y: base.y + sh.y / z }, s, vp, z, CHROME_DEFAULT);
       const cur = readPos()?.canvas ?? base;
       const moved = Math.abs(cur.x - pos.x) * z > 0.5 || Math.abs(cur.y - pos.y) * z > 0.5;
       // Growing towards the top-left: move first, so Figma never sees the window poke out
@@ -185,29 +177,24 @@ export class WindowManager {
     this.size = s;
 
     if (mode === 'snap' && baseView) {
-      // Keep the scale; panes clip and scroll. The remembered size caps later snaps (panes only).
-      this.view = resizeSnapView(baseView, s, sh);
-      const sideW = this.view.side === 'beside' ? this.view.sideW : 0;
-      this.sizes = remember(this.sizes, 'snap', { width: s.width - sideW, height: s.height });
-      if (this.follow) {
-        this.follow = false;
-        this.pending = false;
-        message = 'Follow off — window resized';
-      }
+      if (!this.view?.resized) this.resumeFollow = this.follow; // first resize call since the snap
+      this.view = fitSnapView(baseView, s);
+      this.follow = false;
+      this.pending = false;
     } else {
       this.sizes = remember(this.sizes, mode, s);
+      this.saveSizes();
     }
-    this.saveSizes();
     if (mode !== 'float') this.expectedWindow = readPos()?.window;
-    return { ...this.windowState(message), origin };
+    return { ...this.windowState(), origin };
   }
 
-  /** Double-click on the grip: back to the default size for this placement. */
+  /** Double-click on the grip: Snap re-snaps; Float / Dock go back to their default size. */
   resetSize(): WindowState {
     const mode = this.state.mode;
+    if (mode === 'snap') return this.snap();
     this.sizes = forget(this.sizes, mode);
     this.saveSizes();
-    if (mode === 'snap') return this.snap();
     if (mode === 'dock') return this.dock();
     const s = clampSize(DEFAULT_SIZE.width, DEFAULT_SIZE.height);
     figma.ui.resize(s.width, s.height);
@@ -219,6 +206,11 @@ export class WindowManager {
     if (this.side === open) return this.windowState();
     this.side = open;
     if (this.state.mode !== 'snap' || !this.frameRect) return this.windowState();
+    if (this.view?.resized) {
+      // Keep the user's size: just re-fit the panes around the column.
+      this.view = fitSnapView({ ...this.view, side: open ? 'beside' : 'none' }, this.size);
+      return this.windowState();
+    }
     return this.snap(false, this.frameRect);
   }
 
@@ -277,7 +269,6 @@ export class WindowManager {
     if (!canReposition()) return this.fail('no-reposition');
     const layout = snapLayout({ frame, viewport: figma.viewport.bounds, zoom: figma.viewport.zoom, offset: this.offset,
       side: this.side,
-      cap: this.sizes.snap as Size | undefined,
     });
     if (!layout.ok) {
       if (this.state.mode === 'snap' && !entering) return this.windowState(SNAP_MESSAGES[layout.reason]); // keep the last snap while following
@@ -287,6 +278,8 @@ export class WindowManager {
     figma.ui.resize(layout.window.width, layout.window.height);
     this.size = { width: layout.window.width, height: layout.window.height };
     moveTo(layout.window);
+    if (this.view?.resized && this.resumeFollow) this.follow = true; // aligned again: Follow as before the resize
+    this.resumeFollow = false;
     this.view = layout.view;
     this.snappedFrame = frame.id;
     this.frameRect = frame;
@@ -296,14 +289,18 @@ export class WindowManager {
     // getPosition() may lag behind reposition(), so check a moment later. If the window
     // didn't land where asked (e.g. Figma kept it inside the app window), fall back.
     const seq = ++this.verifySeq;
-    setTimeout(() => this.verify(seq, layout.window, frame), 150);
+    const vpAtSnap = this.lastVp;
+    setTimeout(() => this.verify(seq, layout.window, frame, vpAtSnap), 150);
     this.persist();
     return this.windowState();
   }
 
   private verifySeq = 0;
-  private verify(seq: number, requested: Rect, frame: Rect) {
+  private verify(seq: number, requested: Rect, frame: Rect, vpAtSnap: string) {
     if (seq !== this.verifySeq || this.state.mode !== 'snap') return;
+    // Panned or zoomed since: the window kept its screen spot, so its canvas position moved
+    // and can't be compared. Follow re-snaps (and checks that snap) once the view is still.
+    if (viewportSig() !== vpAtSnap) return;
     const actual = readPos();
     if (!actual) return; // can't read positions: trust reposition
     if (!isPrecise(requested, actual.canvas, figma.viewport.zoom)) {
@@ -320,6 +317,7 @@ export class WindowManager {
 
   setFollow(on: boolean): WindowState {
     this.follow = on;
+    this.resumeFollow = false;
     if (on && this.state.mode === 'snap') return this.snap();
     return this.windowState();
   }
@@ -339,12 +337,13 @@ export class WindowManager {
   /**
    * One timer for everything there is no event for:
    * - Float: remember the position after the user drags the window.
-   * - Snap + Follow: re-snap once the canvas view has been still for ≥ 300 ms
-   *   (checked every 250 ms); stop following if the user drags the window.
+   * - Snap + Follow: re-snap once the canvas view (pan or zoom) has been still for
+   *   ≥ 250 ms (checked every 100 ms), so zooming in grows the window and zooming out
+   *   shrinks it; stop following if the user drags the window.
    */
   private startPolling() {
     if (this.timer || !canReadPosition()) return;
-    this.timer = setInterval(() => this.tick(), 250);
+    this.timer = setInterval(() => this.tick(), TICK_MS);
   }
 
   private tick() {
@@ -374,7 +373,7 @@ export class WindowManager {
       this.post(this.windowState('Follow paused — you moved the window. Turn Follow on or Re-snap to align again.'));
       return;
     }
-    if (this.pending && now - this.vpChangedAt >= 300) {
+    if (this.pending && now - this.vpChangedAt >= FOLLOW_DEBOUNCE_MS) {
       this.pending = false;
       this.post(this.snap());
     }

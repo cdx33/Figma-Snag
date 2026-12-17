@@ -60,14 +60,16 @@ describe('keepInside — Figma keeps plugin windows inside the canvas', () => {
 });
 
 describe('size memory per placement', () => {
-  it('Float, Dock and Snap remember their sizes separately', () => {
+  it('Float and Dock remember their sizes separately; Snap never does', () => {
     let m = remember({}, 'float', { width: 420, height: 700 });
     m = remember(m, 'dock', { width: 360, height: 900 });
     m = remember(m, 'snap', { width: 700, height: 500 });
     const fb = { width: 1, height: 1 };
     expect(sizeFor(m, 'float', fb)).toEqual({ width: 420, height: 700 });
     expect(sizeFor(m, 'dock', fb)).toEqual({ width: 360, height: 900 });
-    expect(sizeFor(m, 'snap', fb)).toEqual({ width: 700, height: 500 });
+    expect(sizeFor(m, 'snap', fb)).toEqual(fb);
+    expect(Object.keys(m).sort()).toEqual(['dock', 'float']);
+    expect(forget(m, 'snap')).toBe(m);
   });
 
   it('remember does not mutate; forget resets one placement only', () => {
@@ -83,5 +85,9 @@ describe('size memory per placement', () => {
     expect(loadSizes(undefined, { width: 500, height: 700 })).toEqual({ float: { width: 500, height: 700 } });
     expect(loadSizes({ float: { width: 410, height: 650 } }, { width: 500, height: 700 }).float).toEqual({ width: 410, height: 650 });
     expect(loadSizes({ dock: { width: 'x' }, snap: null, float: { width: NaN, height: 1 } })).toEqual({});
+  });
+
+  it('drops a Snap size saved by v2.2/v2.3 (Snap now always fits the frame)', () => {
+    expect(loadSizes({ float: { width: 410, height: 650 }, snap: { width: 500, height: 400 } })).toEqual({ float: { width: 410, height: 650 } });
   });
 });

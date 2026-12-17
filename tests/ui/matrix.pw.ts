@@ -76,6 +76,57 @@ async function snapAlignment(h: Harness) {
   };
 }
 
+/**
+ * Resized Snap: both panes show the whole frame zoomed to fit, centred, the same width.
+ * Returns where the design pane draws the blue button vs where the fit puts it (pane px).
+ */
+async function snapFit(h: Harness) {
+  return h.ui.evaluate(() => {
+    const pane = document.querySelector('.snap-pane.design') as HTMLElement | null;
+    const build = document.querySelector('.snap-pane.build') as HTMLElement | null;
+    const c = pane?.querySelector('canvas') as HTMLCanvasElement | null;
+    if (!pane || !build || !c) return null;
+    const designW = pane.getBoundingClientRect().width, buildW = build.getBoundingClientRect().width;
+    const paneH = (document.querySelector('.snap-panes') as HTMLElement).getBoundingClientRect().height;
+    const scale = Math.min(designW / 375, paneH / 812);
+    const r = c.getBoundingClientRect();
+    const img = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    const blue = (x: number, y: number) => { const i = (y * c.width + x) * 4; return img[i] < 60 && img[i + 1] > 120 && img[i + 2] > 220; };
+    const sx = r.width / c.width, sy = r.height / c.height;
+    let top: number | null = null, left: number | null = null;
+    const col = Math.floor(c.width * 0.5);
+    for (let y = 0; y < c.height; y++) if (blue(col, y)) { top = y; break; }
+    if (top !== null) {
+      const row = Math.min(c.height - 1, top + 3);
+      for (let x = 0; x < c.width; x++) if (blue(x, row)) { left = x; break; }
+    }
+    const offset = Math.round((designW - 375 * scale) / 2);
+    return {
+      designW, buildW, scale,
+      dy: top === null ? null : top * sy - 812 * 0.7 * scale,
+      dx: left === null ? null : left * sx - (offset + 375 * 0.08 * scale),
+      hint: !!document.querySelector('.resized-hint'),
+    };
+  });
+}
+
+async function expectFitted(h: Harness, label: string) {
+  const f = await snapFit(h);
+  expect(f, `fit ${label}`).not.toBeNull();
+  expect(f!.hint, `Resized hint ${label}`).toBe(true);
+  expect(Math.abs(f!.designW - f!.buildW), `design/build widths ${label}: ${JSON.stringify(f)}`).toBeLessThanOrEqual(1);
+  expect(f!.dy, `button seen ${label}`).not.toBeNull();
+  expect(Math.abs(f!.dy!), `fitted y ${label}: ${JSON.stringify(f)}`).toBeLessThanOrEqual(2);
+  expect(Math.abs(f!.dx!), `fitted x (centred) ${label}: ${JSON.stringify(f)}`).toBeLessThanOrEqual(2);
+}
+
+async function expectAligned(h: Harness, label: string) {
+  await expect.poll(async () => {
+    const al = await snapAlignment(h);
+    return al && al.seen ? Math.max(Math.abs(al.dx), Math.abs(al.dy)) : 99;
+  }, { message: `aligned ${label}`, timeout: 3000 }).toBeLessThanOrEqual(1.5);
+}
+
 for (const placement of PLACEMENTS) {
   for (const width of WIDTHS) {
     test(`${placement} @ ${width}px`, async ({ page }) => {
@@ -202,35 +253,41 @@ for (const placement of PLACEMENTS) {
 
       await test.step('resize handles in all 8 directions', async () => {
         const minH = placement === 'snap' ? 188 : 480;
+        const snapped = await h.win();
         for (const dir of DIRS) {
           const a = await h.win();
           // Shrink when there's room, otherwise grow (at 320 px the window can only grow wider).
           const hx = dir.includes('e') ? 1 : dir.includes('w') ? -1 : 0;
           const vy = dir.includes('s') ? 1 : dir.includes('n') ? -1 : 0;
           const growX = a.width - 40 < 320;
-          const growY = a.height - 40 < minH || (placement === 'dock' && vy === 1 ? false : false);
+          const growY = a.height - 40 < minH;
           const dx = hx * (growX ? 40 : -40), dy = vy * (growY ? 40 : -40);
           await dragHandle(h, dir, dx, dy);
           const b = await h.win();
           const msg = `${dir} drag (${dx},${dy}): ${JSON.stringify(a)} → ${JSON.stringify(b)}`;
-          const snapLeftClamp = placement === 'snap' && hx < 0 && growX; // can't grow past the frame's left edge
-          const snapTopClamp = placement === 'snap' && vy < 0 && growY;
           if (hx) {
-            if (!snapLeftClamp) expect(Math.abs(b.width - a.width), msg).toBeGreaterThanOrEqual(38);
+            expect(Math.abs(b.width - a.width), msg).toBeGreaterThanOrEqual(38);
             if (hx < 0) expect(Math.abs(b.x + b.width - (a.x + a.width)), `right edge fixed: ${msg}`).toBeLessThanOrEqual(1);
           } else expect(b.width, msg).toBe(a.width);
           if (vy) {
-            if (!snapTopClamp) expect(Math.abs(b.height - a.height), msg).toBeGreaterThanOrEqual(38);
+            expect(Math.abs(b.height - a.height), msg).toBeGreaterThanOrEqual(38);
             if (vy < 0) expect(Math.abs(b.y + b.height - (a.y + a.height)), `bottom edge fixed: ${msg}`).toBeLessThanOrEqual(1);
           } else expect(b.height, msg).toBe(a.height);
-          if (placement === 'snap') {
-            const al = await snapAlignment(h);
-            expect(al, 'design pane').not.toBeNull();
-            expect(Math.abs(al!.dx), `design x aligned after ${dir}`).toBeLessThanOrEqual(1.5);
-            expect(Math.abs(al!.dy), `design y aligned after ${dir}`).toBeLessThanOrEqual(1.5);
-          }
+          // Snap: the panes zoom to fit the new size (no longer aligned with the canvas).
+          if (placement === 'snap') await expectFitted(h, `after ${dir}`);
         }
-        if (placement === 'snap') await expect(ui.locator('.hdr .snap-follow input')).not.toBeChecked();
+        if (placement === 'snap') {
+          await expect(ui.locator('.hdr .snap-follow input')).not.toBeChecked();
+          await expect(ui.locator('.resized-hint')).toContainText('Resized');
+          // Double-click the grip = re-snap: sized to the frame again, aligned, Follow back on.
+          await ui.locator('.resize-handle.grip').dblclick();
+          await expect(ui.locator('.resized-hint')).toHaveCount(0);
+          await expectAligned(h, 'after grip double-click');
+          const c = await h.win();
+          expect(Math.abs(c.width - snapped.width), `re-snap width ${JSON.stringify(c)} vs ${JSON.stringify(snapped)}`).toBeLessThanOrEqual(2);
+          expect(Math.abs(c.height - snapped.height), 're-snap height').toBeLessThanOrEqual(2);
+          await expect(ui.locator('.hdr .snap-follow input')).toBeChecked();
+        }
       });
     });
   }
@@ -271,4 +328,77 @@ test('snap alignment over the canvas (screenshot)', async ({ page }) => {
     (f as HTMLCanvasElement).getContext('2d')!.clearRect(0, 0, 99999, 99999);
   });
   await page.screenshot({ path: `${SHOTS}/snap-alignment.png`, clip: { x: 0, y: 0, width: 1360, height: 900 } });
+});
+
+test.describe('Snap sizing', () => {
+  test('Follow re-snaps after zoom: zooming in grows the window, zooming out shrinks it', async ({ page }) => {
+    const h = await openHarness(page, { zoom: 0.4, framePx: { x: 160, y: 140 }, seed: { defaults: { v: 2, placementOnOpen: 'snap' } } });
+    await expect(h.ui.locator('.hdr .snap-follow input')).toBeChecked();
+    await expectAligned(h, 'at 40%');
+    const w40 = await h.win();
+    expect(Math.abs(w40.width - Math.max(320, 2 * Math.round(375 * 0.4)))).toBeLessThanOrEqual(2);
+    expect(Math.abs(w40.height - (Math.round(812 * 0.4) + 68))).toBeLessThanOrEqual(2);
+    for (const z of [0.6, 0.35, 0.8]) {
+      const t0 = Date.now();
+      await page.evaluate((zz) => (window as any).__fig.setZoom(zz), z);
+      const want = Math.max(320, 2 * Math.round(375 * z));
+      await expect.poll(async () => Math.abs((await h.win()).width - want), { message: `width at ${z * 100}% → ${want}`, timeout: 3000 }).toBeLessThanOrEqual(2);
+      await expectAligned(h, `at ${z * 100}%`);
+      const w = await h.win();
+      expect(Math.abs(w.height - (Math.round(812 * z) + 68)), `height at ${z * 100}%: ${JSON.stringify(w)}`).toBeLessThanOrEqual(2);
+      expect(Date.now() - t0, 'prompt re-snap').toBeLessThan(2000);
+    }
+  });
+
+  test('zooming right after a re-snap does not drop out of Snap', async ({ page }) => {
+    const h = await openHarness(page, { zoom: 0.5, framePx: { x: 160, y: 140 }, seed: { defaults: { v: 2, placementOnOpen: 'snap' } } });
+    await expectAligned(h, 'at 50%');
+    // Zoom twice in quick succession: the second lands while the first re-snap is being checked.
+    await page.evaluate(() => (window as any).__fig.setZoom(0.7));
+    await expect.poll(async () => Math.abs((await h.win()).width - 2 * Math.round(375 * 0.7)), { timeout: 3000 }).toBeLessThanOrEqual(2);
+    await page.evaluate(() => (window as any).__fig.setZoom(0.45));
+    await expect.poll(async () => Math.abs((await h.win()).width - 2 * Math.round(375 * 0.45)), { timeout: 3000 }).toBeLessThanOrEqual(2);
+    await expectAligned(h, 'at 45%');
+    await page.waitForTimeout(400);
+    expect(await h.placement()).toBe('snap');
+    await expect(h.ui.locator('.toast')).toHaveCount(0);
+  });
+
+  test('400%: sized to the visible canvas, panes scroll at canvas scale', async ({ page }) => {
+    // The frame's top-left is off the canvas (up and left), so the window starts at the canvas
+    // corner and the panes scroll; the blue button (70% down) is on screen for the probe.
+    const h = await openHarness(page, { zoom: 4, framePx: { x: -200, y: -1900 }, seed: { defaults: { v: 2, placementOnOpen: 'snap' } } });
+    const w = await h.win();
+    // The window fills the canvas (1360 × 1100 px with its chrome).
+    expect(w.x - 1).toBeLessThanOrEqual(0.5);
+    expect(w.x + w.width + 1).toBeLessThanOrEqual(1360 + 0.5);
+    expect(w.x + w.width + 1).toBeGreaterThan(1360 - 3);
+    expect(w.y + w.height + 1).toBeGreaterThan(1100 - 3);
+    await expectAligned(h, 'at 400%');
+  });
+
+  test('resize → Resized hint; S re-snaps; ↻ re-snaps (screenshot)', async ({ page }) => {
+    const h = await openHarness(page, { ...cellOptions('snap', 640), snags: [SNAG] });
+    const snapped = await h.win();
+    await dragHandle(h, 'se', -160, -140);
+    await expectFitted(h, 'after a corner drag');
+    await expect(h.ui.locator('.hdr .snap-follow input')).not.toBeChecked();
+    await page.screenshot({ path: `${SHOTS}/snap-resized.png`, clip: { x: 0, y: 0, width: 1360, height: 900 } });
+    await h.ui.locator('.snap-pane.design').click(); // focus the plugin
+    await page.keyboard.press('s');
+    await expect(h.ui.locator('.resized-hint')).toHaveCount(0);
+    await expectAligned(h, 'after S');
+    expect(await h.placement()).toBe('snap');
+    expect(Math.abs((await h.win()).width - snapped.width)).toBeLessThanOrEqual(2);
+    // Again with ↻.
+    await dragHandle(h, 'e', 120, 0);
+    await expectFitted(h, 'after a right-edge drag');
+    await h.ui.locator('.hdr [aria-label="Re-snap"]').click();
+    await expect(h.ui.locator('.resized-hint')).toHaveCount(0);
+    await expectAligned(h, 'after ↻');
+    // S when not resized still leaves Snap.
+    await h.ui.locator('.snap-pane.design').click();
+    await page.keyboard.press('s');
+    await expect.poll(() => h.placement()).toBe('float');
+  });
 });

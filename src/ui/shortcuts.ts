@@ -14,7 +14,7 @@ export const SHORTCUTS: [string, string][] = [
   ['+ −', 'Scale screenshot'],
   ['F', 'Fit screenshot width'],
   ['B', 'Skip status bar'],
-  ['S', 'Snap to screen (again: float)'],
+  ['S', 'Snap to screen (again: Float; after a resize: re-snap)'],
   ['Shift+D', 'Dock right (again: float)'],
   ['?', 'Show this list'],
 ];

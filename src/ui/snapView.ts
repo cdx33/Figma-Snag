@@ -12,12 +12,14 @@ import { changed, state } from './state';
  * Snap to screen (below the shared header): the design pane exactly over the frame on the
  * canvas (same scale), the build pane right of it at the same scale and scroll, and an
  * optional Snags/Settings column — beside the build pane, or over it when there's no room.
+ * After a manual resize ("Resized") both panes show the whole frame zoomed to fit, centred.
  */
 const root = h('div', { class: 'snapview' });
 const panes = h('div', { class: 'snap-panes' });
 const designPane = h('div', { class: 'snap-pane design' });
 const buildPane = h('div', { class: 'snap-pane build' });
 const side = h('aside', { class: 'snap-side' });
+const resizedHint = h('div', { class: 'resized-hint', role: 'status', 'aria-live': 'polite' }, 'Resized — press S or ↻ to re-snap');
 panes.append(designPane, buildPane);
 root.append(panes);
 
@@ -26,6 +28,7 @@ let user = { x: 0, y: 0 };
 let lastViewSig = '';
 
 function scroll(v: SnapView) {
+  if (v.resized) return { x: 0, y: 0 }; // zoomed to fit: nothing to scroll
   const f = state.frame!;
   // The main thread's scroll keeps the design over the frame: never clamp below it.
   const maxX = Math.max(v.scrollX, f.width * v.scale - Math.max(1, v.designW)), maxY = Math.max(v.scrollY, f.height * v.scale - v.paneH);
@@ -35,7 +38,7 @@ function scroll(v: SnapView) {
 
 panes.addEventListener('wheel', (e) => {
   const v = state.init?.window.view;
-  if (!v || !state.frame) return;
+  if (!v || !state.frame || v.resized) return;
   e.preventDefault();
   user = { x: user.x + e.deltaX, y: user.y + e.deltaY };
   const s = scroll(v);
@@ -66,13 +69,17 @@ function drawPanes(v: SnapView) {
     return;
   }
   const s = scroll(v);
-  const d = h('canvas', { title: 'Design (same scale as the canvas)' });
-  drawRegion(d, v.scale, 'design', { x: s.x, y: s.y, width: v.designW, height: v.paneH });
+  // Resized: centre the fitted frame horizontally in each pane (a negative region offset).
+  const fitW = f.width * v.scale;
+  const dx = v.resized ? -Math.round((v.designW - fitW) / 2) : s.x;
+  const bx = v.resized ? -Math.round((v.buildW - fitW) / 2) : s.x;
+  const d = h('canvas', { title: v.resized ? 'Design (zoomed to fit)' : 'Design (same scale as the canvas)' });
+  drawRegion(d, v.scale, 'design', { x: dx, y: s.y, width: v.designW, height: v.paneH });
   clear(designPane, d);
   if (state.shot) {
     const b = h('canvas', { title: isPicking() ? 'Click to pick a colour' : `Build · ${PLATFORM_LABEL[state.platform]}` });
-    drawRegion(b, v.scale, 'build', { x: s.x, y: s.y, width: v.buildW, height: v.paneH });
-    b.addEventListener('click', (ev) => pickAt(ev, v.scale, s.x, s.y));
+    drawRegion(b, v.scale, 'build', { x: bx, y: s.y, width: v.buildW, height: v.paneH });
+    b.addEventListener('click', (ev) => pickAt(ev, v.scale, bx, s.y));
     clear(buildPane, b);
   } else {
     clear(buildPane, h('div', { class: 'dropzone snap-drop' },
@@ -158,12 +165,15 @@ export function toggleTuning() {
 export function renderSnapView(sideContent: HTMLElement[] | null): HTMLElement {
   const v = state.init?.window.view;
   if (!v) return root;
-  const sig = `${v.frameId}|${v.scale}|${v.scrollX}|${v.scrollY}`;
+  const sig = `${v.frameId}|${v.scale}|${v.scrollX}|${v.scrollY}|${v.resized ? 1 : 0}`;
   if (sig !== lastViewSig) {
     lastViewSig = sig;
     user = { x: 0, y: 0 };
   }
   drawPanes(v);
+  if (v.resized) {
+    if (resizedHint.parentNode !== root) root.append(resizedHint);
+  } else resizedHint.remove();
   if (sideContent) {
     // Until the main thread answers setSnapSide the column overlays the build pane.
     const mode = v.side === 'none' ? 'overlay' : v.side;

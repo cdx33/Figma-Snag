@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  afterSnapFailure, besideRect, clampSnapShift, CHROME_DEFAULT, isPrecise, MIN_BUILD, resolveOpenPlacement, HEADER_H, resizeSnapView, SIDE_W, snapLayout, switchPlacement,
+  afterSnapFailure, besideRect, CHROME_DEFAULT, fitSnapView, isPrecise, MIN_BUILD, resolveOpenPlacement, HEADER_H, SIDE_W, snapLayout, switchPlacement,
   type PlacementState,
 } from '../src/shared/placement';
 
@@ -21,7 +21,7 @@ describe('snapLayout — placement maths', () => {
     expect(r.window).toEqual({ x: 200 - LEFT, y: 200 - TOP, width: 750, height: 812 + HEADER_H });
     expect(r.view).toEqual({
       frameId: '1:2', scale: 1, designW: 375, buildW: 375, paneH: 812, scrollX: 0, scrollY: 0,
-      fullW: 375, fullH: 812, side: 'none', sideW: 0, header: HEADER_H,
+      fullW: 375, fullH: 812, frameW: 375, frameH: 812, side: 'none', sideW: 0, header: HEADER_H,
     });
     expect(r.clamped).toBe(false);
   });
@@ -92,7 +92,7 @@ describe('snapLayout — placement maths', () => {
   });
 });
 
-describe('snapLayout — shared header, side column, cap', () => {
+describe('snapLayout — shared header, side column', () => {
   const frame = { ...FRAME, y: 400 };
   const vp = { ...VP, height: 4000 };
 
@@ -127,16 +127,6 @@ describe('snapLayout — shared header, side column, cap', () => {
     expect(open.window).toEqual(closed.window);
   });
 
-  it('the remembered Snap size is a cap: smaller window, same scale, design pane still aligned', () => {
-    const full = ok(snapLayout({ frame, viewport: vp, zoom: 1 }));
-    const capped = ok(snapLayout({ frame, viewport: vp, zoom: 1, cap: { width: 500, height: 400 } }));
-    expect(capped.view.scale).toBe(1);
-    expect(capped.window.width).toBe(500);
-    expect(capped.view.paneH).toBe(400 - HEADER_H);
-    expect({ x: capped.window.x, y: capped.window.y }).toEqual({ x: full.window.x, y: full.window.y });
-    expect(capped.view.buildW).toBe(MIN_BUILD);
-  });
-
   it('a narrow frame still gets a 320 px window (extra width goes to the build pane)', () => {
     const r = ok(snapLayout({ frame: { ...frame, width: 130 }, viewport: vp, zoom: 1 }));
     expect(r.view.designW).toBe(130);
@@ -144,52 +134,126 @@ describe('snapLayout — shared header, side column, cap', () => {
   });
 });
 
-describe('resizeSnapView — scrolls instead of shrinking', () => {
-  const base = ok(snapLayout({ frame: { ...FRAME, y: 400 }, viewport: { ...VP, height: 4000 }, zoom: 1 })).view;
+describe('Snap sizing follows the zoom (no remembered Snap size)', () => {
+  /** A canvas view `px` screen px big at zoom z, with the frame `inset` screen px from its top-left. */
+  const view = (z: number, px: { w: number; h: number }, inset = 200) => {
+    const vp = { x: 1000, y: 500, width: px.w / z, height: px.h / z };
+    return { vp, frame: { ...FRAME, x: vp.x + inset / z, y: vp.y + inset / z } };
+  };
+  const inScreen = (r: { window: { x: number; y: number; width: number; height: number } }, vp: { x: number; y: number }, z: number, px: { w: number; h: number }) => {
+    expect((r.window.x - vp.x) * z + r.window.width + 2 * CHROME_DEFAULT.border).toBeLessThanOrEqual(px.w + 0.5);
+    expect((r.window.y - vp.y) * z + CHROME_DEFAULT.titleBar + r.window.height + CHROME_DEFAULT.border).toBeLessThanOrEqual(px.h + 0.5);
+  };
 
-  it('wider: scale and design pane unchanged, the build pane grows', () => {
-    const v = resizeSnapView(base, { width: 900, height: 600 });
-    expect(v.scale).toBe(base.scale);
-    expect(v.designW).toBe(375);
-    expect(v.buildW).toBe(525);
-    expect(v.paneH).toBe(600 - HEADER_H);
+  it.each([0.5, 1, 2, 4])('zoom %s with room: window = frame on screen ×2 (design + build), panes at canvas scale', (z) => {
+    const px = { w: 4000, h: 4000 };
+    const { vp, frame } = view(z, px);
+    const r = ok(snapLayout({ frame, viewport: vp, zoom: z }));
+    expect(r.view.scale).toBe(z);
+    expect(r.window.width).toBe(Math.round(375 * z) * 2);
+    expect(r.window.height).toBe(Math.round(812 * z) + HEADER_H);
+    expect(r.view).toMatchObject({ designW: Math.round(375 * z), buildW: Math.round(375 * z), paneH: Math.round(812 * z), scrollX: 0, scrollY: 0 });
+    expect(r.clamped).toBe(false);
+    inScreen(r, vp, z, px);
   });
 
-  it('narrower: the build pane gives way first, then the design pane clips (same scale)', () => {
-    expect(resizeSnapView(base, { width: 600, height: 600 })).toMatchObject({ designW: 375, buildW: 225 });
-    expect(resizeSnapView(base, { width: 400, height: 600 })).toMatchObject({ designW: 400 - MIN_BUILD, buildW: MIN_BUILD, scale: 1 });
+  it.each([0.5, 1, 2])('zoom %s with the side column open: frame ×2 plus SIDE_W', (z) => {
+    const { vp, frame } = view(z, { w: 4000, h: 4000 });
+    const r = ok(snapLayout({ frame, viewport: vp, zoom: z, side: true }));
+    expect(r.view.side).toBe('beside');
+    expect(r.window.width).toBe(Math.round(375 * z) * 2 + SIDE_W);
   });
 
-  it('the side column turns into an overlay when it no longer fits beside', () => {
-    const open = { ...base, side: 'beside' as const, sideW: SIDE_W };
-    expect(resizeSnapView(open, { width: 1200, height: 600 }).side).toBe('beside');
-    const tight = resizeSnapView(open, { width: 700, height: 600 });
-    expect(tight.side).toBe('overlay');
-    expect(tight.designW + tight.buildW).toBe(700);
+  it.each([0.5, 1, 2, 4])('zoom %s on a 1200×800 canvas: clamped to the canvas, never past it, same scale', (z) => {
+    const px = { w: 1200, h: 800 };
+    const { vp, frame } = view(z, px);
+    const r = ok(snapLayout({ frame, viewport: vp, zoom: z }));
+    inScreen(r, vp, z, px);
+    expect(r.view.scale).toBe(z);
+    // Room right of the window: 1200 − 199 (window left) − 2 (border) = 999 px.
+    expect(r.window.width).toBe(Math.min(Math.round(375 * z) * 2, 999));
+    expect(r.view.buildW).toBeGreaterThanOrEqual(Math.min(MIN_BUILD, Math.round(375 * z)));
+    // Room below: 800 − (200 − 40 − 68) − 40 − 1 px for title bar + border.
+    expect(r.view.paneH).toBe(Math.min(Math.round(812 * z), 800 - 92 - 41 - HEADER_H));
+    expect(r.clamped).toBe(z >= 1);
+  });
+
+  it('zooming in grows the window, zooming out shrinks it', () => {
+    const px = { w: 1600, h: 1200 };
+    const sizes = [0.4, 0.5, 1, 2].map((z) => {
+      const { vp, frame } = view(z, px);
+      return ok(snapLayout({ frame, viewport: vp, zoom: z })).window;
+    });
+    for (let i = 1; i < sizes.length; i++) {
+      expect(sizes[i].width).toBeGreaterThanOrEqual(sizes[i - 1].width);
+      expect(sizes[i].height).toBeGreaterThan(sizes[i - 1].height);
+    }
+    expect(sizes[1].width).toBeLessThan(sizes[2].width);
+  });
+
+  it('400%, frame past the top-left: window at the canvas corner, the hidden part scrolls (in px at 400%)', () => {
+    const z = 4;
+    const vp = { x: 1000, y: 500, width: 1200 / z, height: 800 / z };
+    const r = ok(snapLayout({ frame: { ...FRAME, x: vp.x - 50, y: vp.y - 20 }, viewport: vp, zoom: z }));
+    expect({ x: r.window.x, y: r.window.y }).toEqual({ x: vp.x, y: vp.y });
+    expect(r.view.scrollX).toBe(50 * z + LEFT);
+    expect(r.view.scrollY).toBe(20 * z + TOP);
+    inScreen(r, vp, z, { w: 1200, h: 800 });
+  });
+
+  it('a fresh snap is never "resized", whatever the window was before', () => {
+    const r = ok(snapLayout({ frame: FRAME, viewport: VP, zoom: 1 }));
+    expect(r.view.resized).toBeFalsy();
   });
 });
 
-describe('Snap: left/top drags keep the design over the frame', () => {
-  const clipped = { ...ok(snapLayout({ frame: { ...FRAME, y: 400 }, viewport: { ...VP, height: 4000 }, zoom: 1 })).view, scrollX: 40, scrollY: 100 };
+describe('fitSnapView — a manual resize zooms both panes to fit', () => {
+  const base = ok(snapLayout({ frame: { ...FRAME, y: 400 }, viewport: { ...VP, height: 4000 }, zoom: 1 })).view;
 
-  it('shrinking from the left scrolls by the same amount', () => {
-    const v = resizeSnapView(clipped, { width: 700, height: 600 }, { x: 50, y: 0 });
-    expect(v.scrollX).toBe(90);
-    expect(v.scale).toBe(clipped.scale);
-    expect(v.designW).toBe(375 - 90);
+  it('wide and short: height-limited; design and build the same width; nothing scrolls', () => {
+    const v = fitSnapView({ ...base, scrollX: 40, scrollY: 100 }, { width: 800, height: 600 });
+    expect(v).toMatchObject({ designW: 400, buildW: 400, paneH: 600 - HEADER_H, scrollX: 0, scrollY: 0, resized: true });
+    expect(v.scale).toBeCloseTo((600 - HEADER_H) / 812);
+    expect(v.fullH).toBe(600 - HEADER_H);
+    expect(v.fullW).toBeLessThanOrEqual(v.designW);
   });
 
-  it('growing left/up is limited to the clipped part of the frame', () => {
-    const r = clampSnapShift(clipped, { width: 900, height: 700 }, { x: -70, y: -150 });
-    expect(r.shift).toEqual({ x: -40, y: -100 });
-    expect(r.size).toEqual({ width: 870, height: 650 });
-    const v = resizeSnapView(clipped, r.size, r.shift);
-    expect(v.scrollX).toBe(0);
-    expect(v.scrollY).toBe(0);
+  it('tall and narrow: width-limited', () => {
+    const v = fitSnapView(base, { width: 400, height: 1200 });
+    expect(v.designW).toBe(200);
+    expect(v.scale).toBeCloseTo(200 / 375);
+    expect(v.fullW).toBe(200);
+    expect(v.fullH).toBeLessThanOrEqual(v.paneH);
   });
 
-  it('within limits nothing is clamped', () => {
-    expect(clampSnapShift(clipped, { width: 700, height: 600 }, { x: -10, y: 20 })).toEqual({ size: { width: 700, height: 600 }, shift: { x: -10, y: 20 } });
+  it('keeps the aspect ratio at any size; odd widths split within 1 px', () => {
+    for (const size of [{ width: 801, height: 700 }, { width: 333, height: 300 }, { width: 1500, height: 1000 }]) {
+      const v = fitSnapView(base, size);
+      expect(v.fullW / v.fullH).toBeCloseTo(375 / 812, 1);
+      expect(Math.abs(v.designW - v.buildW)).toBeLessThanOrEqual(1);
+      expect(v.designW + v.buildW).toBe(size.width);
+    }
+  });
+
+  it('a bigger window zooms in; a smaller one zooms out', () => {
+    const small = fitSnapView(base, { width: 500, height: 500 });
+    const big = fitSnapView(base, { width: 1000, height: 1000 });
+    expect(big.scale).toBeGreaterThan(small.scale);
+  });
+
+  it('re-fitting a fitted view depends only on the size (no drift)', () => {
+    const once = fitSnapView(base, { width: 700, height: 650 });
+    const twice = fitSnapView(fitSnapView(once, { width: 1200, height: 900 }), { width: 700, height: 650 });
+    expect(twice).toEqual(once);
+  });
+
+  it('the side column stays beside while the panes keep 320 px, then overlays', () => {
+    const open = { ...base, side: 'beside' as const, sideW: SIDE_W };
+    const wide = fitSnapView(open, { width: 1200, height: 700 });
+    expect(wide).toMatchObject({ side: 'beside', sideW: SIDE_W, designW: 440, buildW: 440 });
+    const tight = fitSnapView(open, { width: 600, height: 700 });
+    expect(tight).toMatchObject({ side: 'overlay', designW: 300, buildW: 300, sideW: SIDE_W });
+    expect(fitSnapView(base, { width: 600, height: 700 }).side).toBe('none');
   });
 });
 

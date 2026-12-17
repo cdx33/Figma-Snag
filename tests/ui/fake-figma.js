@@ -115,7 +115,8 @@
       scrollAndZoomIntoView() {},
     },
     clientStorage: {
-      async getAsync(k) { const v = storage.get(k); return v === undefined ? undefined : structuredClone(v); },
+      // Wait for the seeded build screenshot (made asynchronously), so the plugin never reads storage before it's there.
+      async getAsync(k) { await window.__shotReady; const v = storage.get(k); return v === undefined ? undefined : structuredClone(v); },
       async setAsync(k, v) { storage.set(k, structuredClone(v)); },
       async deleteAsync(k) { storage.delete(k); },
     },
@@ -165,6 +166,22 @@
     framePx: () => { const p = toPx(cfg.frame); return { x: p.x, y: p.y, width: FW * vp.zoom, height: FH * vp.zoom }; },
     canvas: { width: canvasW, height: canvasH },
     zoom: () => vp.zoom,
+    /**
+     * Zoom the canvas like ⌘+/⌘− around a screen point (default: the frame's top-left, so
+     * the frame grows/shrinks in place). Plugin windows keep their screen position, like
+     * Figma's: their canvas position changes.
+     */
+    setZoom(z, anchorPx) {
+      const a = anchorPx || toPx(cfg.frame);
+      const at = toCanvas(a);
+      const winPx = toPx(win.pos);
+      vp.zoom = z;
+      vp.x = at.x - a.x / z;
+      vp.y = at.y - a.y / z;
+      win.pos = toCanvas(winPx);
+      drawCanvas();
+      layoutWin();
+    },
   };
   if (cfg.select) selection = [nodes.get(cfg.select)];
   if (cfg.withShot) {

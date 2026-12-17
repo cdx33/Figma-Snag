@@ -116,6 +116,10 @@ function handle(dir: Dir, extra = '') {
 export function installResizeHandles() {
   const handles = DIRS.map((d) => handle(d, d === 'se' ? 'grip' : ''));
   const grip = handles[DIRS.indexOf('se')];
+  // In Snap a double-click re-snaps (the window is sized to the frame again).
+  grip.addEventListener('pointerenter', () => {
+    grip.title = currentPlacement() === 'snap' ? 'Drag to resize · double-click to re-snap' : 'Drag to resize · double-click to reset the size';
+  });
   grip.addEventListener('dblclick', async () => {
     const w = await call('resetSize');
     applyWindowState(w);

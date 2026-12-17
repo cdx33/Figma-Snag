@@ -115,7 +115,7 @@ document.addEventListener('keydown', (e) => {
     toggleShortcuts(document.querySelector('.help-btn') as HTMLElement | undefined);
     return;
   }
-  // Window placement works from any view: S = Snap ↔ Float, Shift+D = Dock ↔ Float.
+  // Window placement works from any view: S = Snap ↔ Float (or re-snap after a resize), Shift+D = Dock ↔ Float.
   if (e.key === 'D' && e.shiftKey) {
     e.preventDefault();
     toggleDock();
@@ -123,7 +123,9 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key.toLowerCase() === 's' && !e.shiftKey) {
     e.preventDefault();
-    toggleSnap();
+    const w = state.init?.window;
+    if (w?.mode === 'snap' && w.view?.resized) call('resnap').then(applyWindowState);
+    else toggleSnap();
     return;
   }
   if (state.view !== 'main') return;

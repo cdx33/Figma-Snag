@@ -57,31 +57,42 @@ export function minSizeFor(placement: Placement): Size {
   return placement === 'snap' ? { width: MIN_SIZE.width, height: HEADER_H + MIN_PANE_H } : { ...MIN_SIZE };
 }
 
-/** Each placement remembers the size the user dragged it to. */
-export type SizeMemory = Partial<Record<Placement, Size>>;
+/**
+ * Float and Dock remember the size the user dragged them to. Snap doesn't: it always
+ * sizes itself to the frame on the canvas.
+ */
+export type Remembered = Exclude<Placement, 'snap'>;
+export type SizeMemory = Partial<Record<Remembered, Size>>;
+const REMEMBERED: Remembered[] = ['float', 'dock'];
+const remembers = (p: Placement): p is Remembered => p !== 'snap';
 
 const valid = (s: unknown): s is Size =>
   !!s && typeof s === 'object' && Number.isFinite((s as Size).width) && Number.isFinite((s as Size).height);
 
 export function remember(mem: SizeMemory, placement: Placement, size: Size): SizeMemory {
+  if (!remembers(placement)) return mem;
   return { ...mem, [placement]: { width: Math.round(size.width), height: Math.round(size.height) } };
 }
 
 export function forget(mem: SizeMemory, placement: Placement): SizeMemory {
+  if (!remembers(placement)) return mem;
   const next = { ...mem };
   delete next[placement];
   return next;
 }
 
 export function sizeFor(mem: SizeMemory, placement: Placement, fallback: Size): Size {
-  return mem[placement] ?? fallback;
+  return (remembers(placement) && mem[placement]) || fallback;
 }
 
-/** Reads `ui-sizes`; v2 kept only the Float size under `ui-size`. */
+/** Reads `ui-sizes`; v2 kept only the Float size under `ui-size`. A v2.2/2.3 `snap` entry is dropped. */
 export function loadSizes(raw: unknown, legacyFloat?: unknown): SizeMemory {
   const out: SizeMemory = {};
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  for (const p of ['float', 'dock', 'snap'] as Placement[]) if (valid(r[p])) out[p] = { width: r[p].width, height: r[p].height } as Size;
+  for (const p of REMEMBERED) {
+    const v = r[p];
+    if (valid(v)) out[p] = { width: v.width, height: v.height };
+  }
   if (!out.float && valid(legacyFloat)) out.float = { width: legacyFloat.width, height: legacyFloat.height };
   return out;
 }

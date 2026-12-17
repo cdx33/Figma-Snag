@@ -1,6 +1,6 @@
 import { PLACEMENTS, type Offset, type Placement, type PlacementOnOpen } from './placement';
 import { normalizeSeverity } from './severity';
-import type { Platform, Severity, SnagPlatform } from './types';
+import { VIEW_MODES, type Platform, type Severity, type SnagPlatform, type ViewMode } from './types';
 
 export type DefaultPlatform = SnagPlatform | 'last';
 export type AfterSave = 'stay' | 'close';
@@ -24,6 +24,8 @@ export interface Defaults {
   lastPlacement: Placement;
   /** One-time Snap fine-tune for this machine's plugin-window chrome, in px. */
   snapOffset: Offset;
+  /** Compare view last used in each placement (Snap's decides whether there's a build pane). */
+  compareModes: Record<Placement, ViewMode>;
 }
 
 export const DEFAULTS_KEY = 'defaults';
@@ -40,6 +42,7 @@ export const DEFAULT_DEFAULTS: Defaults = {
   placementOnOpen: 'last',
   lastPlacement: 'float',
   snapOffset: { dx: 0, dy: 0 },
+  compareModes: { float: 'side', dock: 'side', snap: 'side' },
 };
 
 const PLATFORMS: readonly DefaultPlatform[] = ['ios', 'android', 'both', 'last'];
@@ -52,7 +55,7 @@ const isSnagPlatform = (p: unknown): p is SnagPlatform => p === 'ios' || p === '
 export function normalizeDefaults(raw: unknown, legacy: { postComment?: unknown; docked?: unknown } = {}): Defaults {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const hasSaved = raw !== undefined && raw !== null && typeof raw === 'object';
-  const out: Defaults = { ...DEFAULT_DEFAULTS, snapOffset: { ...DEFAULT_DEFAULTS.snapOffset } };
+  const out: Defaults = { ...DEFAULT_DEFAULTS, snapOffset: { ...DEFAULT_DEFAULTS.snapOffset }, compareModes: { ...DEFAULT_DEFAULTS.compareModes } };
   if (typeof r.postComments === 'boolean') out.postComments = r.postComments;
   else if (!hasSaved && legacy.postComment === true) out.postComments = true;
   if (PLATFORMS.includes(r.platform as DefaultPlatform)) out.platform = r.platform as DefaultPlatform;
@@ -67,6 +70,10 @@ export function normalizeDefaults(raw: unknown, legacy: { postComment?: unknown;
   if (o && Number.isFinite(o.dx) && Number.isFinite(o.dy)) {
     const c = (n: number) => Math.max(-60, Math.min(60, Math.round(n)));
     out.snapOffset = { dx: c(o.dx!), dy: c(o.dy!) };
+  }
+  const m = r.compareModes as Record<string, unknown> | undefined;
+  if (m && typeof m === 'object') {
+    for (const p of PLACEMENTS) if (VIEW_MODES.includes(m[p] as ViewMode)) out.compareModes[p] = m[p] as ViewMode;
   }
   return out;
 }

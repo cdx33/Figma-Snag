@@ -71,6 +71,12 @@ body.snap .top { border-bottom: none; }
 .hdr .seg button { padding: 1px 8px; }
 .hdr .add { padding: 3px 10px; }
 .snap-tools { display: flex; align-items: center; gap: 2px; margin-left: 6px; }
+.hdr .view-modes { margin-left: 4px; }
+.hdr .opacity { flex: none; max-width: none; display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+.hdr .opacity .muted { font-size: 11px; }
+.hdr .opacity input { min-width: 0; flex: none; }
+.hdr .platform-toggle { padding: 2px 6px; min-width: 38px; }
+.seg button:disabled { opacity: 0.4; cursor: not-allowed; }
 .tabs { display: flex; gap: 2px; align-self: stretch; }
 .tab { border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 0 8px; color: var(--fg2); background: none; font-weight: 500; }
 .tab:hover:not(:disabled) { background: none; color: var(--fg); }

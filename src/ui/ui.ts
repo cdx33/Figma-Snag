@@ -1,5 +1,5 @@
 import { layoutFor, regionsFor } from '../shared/layout';
-import { acceptScreenshotFile, cancelPick, fitWidth, isPicking, nudge, renderCompare, syncCompareData, toggleMode, toggleStatusBar, zoomShot } from './compare';
+import { acceptScreenshotFile, cancelPick, effectiveMode, fitWidth, isPicking, nudge, renderCompare, syncCompareData, toggleMode, toggleStatusBar, zoomShot } from './compare';
 import { getToken } from './comments';
 import { ensureChildren, h, isTyping, sheetOpen, toast } from './dom';
 import { renderElementBar } from './elementBar';
@@ -35,6 +35,18 @@ function syncSnapSide() {
   call('setSnapSide', want).then(applyWindowState).catch(() => {});
 }
 
+/** Tells the main thread whether Snap needs the build pane (Side by side) or not (Overlay / Difference). */
+let panesSent: boolean | undefined;
+let defaultsLoaded = false;
+function syncSnapPanes() {
+  if (!state.init || !defaultsLoaded) return;
+  const mode = state.init.window.mode === 'snap' ? effectiveMode() : state.defaults.compareModes.snap;
+  const single = mode !== 'side';
+  if (single === panesSent) return;
+  panesSent = single;
+  call('setSnapPanes', single).then(applyWindowState).catch(() => {});
+}
+
 function render() {
   renderInner();
   afterRenderSnap();
@@ -49,6 +61,7 @@ function renderInner() {
     return;
   }
   syncSnapSide();
+  syncSnapPanes();
   const w = state.init.window;
   const snap = w.mode === 'snap' && !!w.view;
   const r = regionsFor({ mode: snap ? 'snap' : w.mode === 'snap' ? 'float' : w.mode, tab: state.tab, view: state.view, wide: state.wide });
@@ -179,6 +192,8 @@ async function boot() {
   state.hasToken = !!token;
   state.snags = snags;
   state.defaults = defaults;
+  state.mode = defaults.compareModes[state.init.window.mode];
+  defaultsLoaded = true;
   changed();
   if (openMessage) toast(openMessage, true);
 }

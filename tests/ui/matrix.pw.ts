@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { cellOptions, dragHandle, type Harness, hitTest, insideWindow, openHarness, type Placement } from './harness';
+import { cellOptions, dragHandle, type Harness, hitTest, insideWindow, openHarness, type Placement, snapCompareOptions, type ViewMode } from './harness';
 
 const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/ui-review');
 mkdirSync(SHOTS, { recursive: true });
@@ -20,14 +20,20 @@ const SNAG = {
 };
 
 async function headerSelectors(h: Harness, placement: Placement) {
-  const full = (await h.ui.locator('.hdr .placement [data-mode]').count()) > 0;
+  const has = async (sel: string) => (await h.ui.locator(sel).count()) > 0;
+  const full = await has('.hdr .placement [data-mode]');
   return [
     '.hdr .tab:nth-child(1)', '.hdr .tab:nth-child(2)',
     ...(full ? ['float', 'dock', 'snap'].map((m) => `.hdr .placement [data-mode="${m}"]`) : ['.hdr .placement-btn']),
     '.hdr [aria-label="Settings"]',
-    '.hdr [aria-label="Screenshot platform"] button:nth-child(1)', '.hdr [aria-label="Screenshot platform"] button:nth-child(2)',
+    ...(await has('.hdr .platform-toggle') ? ['.hdr .platform-toggle']
+      : ['.hdr [aria-label="Screenshot platform"] button:nth-child(1)', '.hdr [aria-label="Screenshot platform"] button:nth-child(2)']),
     '.hdr .help-btn', '.hdr .add',
-    ...(placement === 'snap' ? ['.hdr .snap-follow .switch', '.hdr [aria-label="Re-snap"]', '.hdr [aria-label="Fine-tune"]'] : []),
+    ...(placement === 'snap' ? [
+      '.hdr .snap-follow .switch',
+      ...['side', 'overlay', 'diff'].map((m) => `.hdr .view-modes [data-value="${m}"]`),
+      ...(await has('.hdr .snap-more') ? ['.hdr .snap-more'] : ['.hdr [aria-label="Re-snap"]', '.hdr [aria-label="Fine-tune"]', '.hdr [aria-label="Align"]']),
+    ] : []),
   ];
 }
 
@@ -402,3 +408,179 @@ test.describe('Snap sizing', () => {
     await expect.poll(() => h.placement()).toBe('float');
   });
 });
+
+// ---------- compare modes in Snap ----------
+
+/** Design canvas: where it sits vs the frame on screen, plus pixel samples (frame fractions). */
+async function designProbe(h: Harness, samples: Record<string, [number, number]>) {
+  const frame = await h.framePx();
+  const win = await h.win();
+  const got = await h.ui.evaluate(({ samples, fw, fh }) => {
+    const c = document.querySelector('.snap-pane.design canvas') as HTMLCanvasElement | null;
+    if (!c) return null;
+    const r = c.getBoundingClientRect();
+    const ctx = c.getContext('2d')!;
+    const sx = c.width / r.width;
+    const px: Record<string, number[]> = {};
+    for (const [k, [fx, fy]] of Object.entries(samples)) px[k] = [...ctx.getImageData(Math.round(fx * fw * sx), Math.round(fy * fh * sx), 1, 1).data];
+    // Selection outline (pink) around the selected button.
+    const img = ctx.getImageData(0, 0, c.width, c.height).data;
+    let pink = 0;
+    for (let i = 0; i < img.length; i += 4) if (img[i] > 200 && img[i + 1] < 120 && img[i + 2] > 80 && img[i + 2] < 200) pink++;
+    return { left: r.left, top: r.top, px, pink };
+  }, { samples, fw: frame.width, fh: frame.height });
+  if (!got) return null;
+  return { dx: win.x + got.left - frame.x, dy: win.y + got.top - frame.y, px: got.px, pink: got.pink };
+}
+
+const expectedWidth = (mode: ViewMode, W: number) => (mode === 'side' ? W : Math.max(320, W / 2));
+
+async function expectSnapWidth(h: Harness, want: number, label: string) {
+  await expect.poll(async () => Math.abs((await h.win()).width - want), { message: `${label}: width → ${want}`, timeout: 3000 }).toBeLessThanOrEqual(2);
+}
+
+/** The design pane lies exactly over the frame (Difference too: checked by position). */
+async function expectOverFrame(h: Harness, mode: ViewMode, label: string) {
+  if (mode !== 'diff') await expectAligned(h, label);
+  const p = await designProbe(h, {});
+  expect(p, label).not.toBeNull();
+  expect(Math.abs(p!.dx), `${label}: design x over the frame`).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(p!.dy), `${label}: design y over the frame`).toBeLessThanOrEqual(1.5);
+}
+
+async function pressInPlugin(h: Harness, key: string, times = 1) {
+  await h.ui.locator('.snap-pane.design').click({ position: { x: 40, y: 40 } });
+  for (let i = 0; i < times; i++) await h.page.keyboard.press(key);
+}
+
+async function openAlign(h: Harness) {
+  if (await h.ui.locator('.hdr .snap-more').count()) {
+    await h.ui.locator('.hdr .snap-more').click();
+    await h.ui.locator('.pop.menu .menu-item', { hasText: 'Adjust alignment' }).click();
+  } else await h.ui.locator('.hdr [aria-label="Align"]').click();
+  const pop = h.ui.locator('.pop.align-pop');
+  await expect(pop).toBeVisible();
+  return pop;
+}
+
+test.describe('Snap compare modes', () => {
+  for (const mode of ['side', 'overlay', 'diff'] as ViewMode[]) {
+    for (const W of [360, 640, 900]) {
+      for (const zoom of [1, 2]) {
+        test(`snap ${mode} @ ${W}px, zoom ${zoom * 100}%`, async ({ page }) => {
+          const h = await openHarness(page, snapCompareOptions(mode, W, zoom));
+          const ui = h.ui;
+          const key = mode === 'diff' ? 'd' : 'o';
+
+          await test.step('sized to the frame (one pane in Overlay / Difference), design over the frame', async () => {
+            await expectSnapWidth(h, expectedWidth(mode, W), 'open');
+            await expect(ui.locator(`.hdr .view-modes [data-value="${mode}"]`)).toHaveAttribute('aria-pressed', 'true');
+            await expect(ui.locator('.snap-pane.build')).toBeVisible({ visible: mode === 'side' });
+            await expectOverFrame(h, mode, 'open');
+            await page.locator('#win').screenshot({ path: `${SHOTS}/snap-${mode}-${W}-z${zoom}.png` });
+          });
+
+          await test.step('header row 2 fits; every control is clickable', async () => {
+            for (const sel of await headerSelectors(h, 'snap')) {
+              const r = await hitTest(ui, sel);
+              expect(r.ok, `${sel} hit ${r.hit} at ${JSON.stringify(r.rect)}`).toBe(true);
+            }
+            const rows = await ui.evaluate(() => [...document.querySelectorAll('.hdr-row')].map((x) => [x.scrollWidth, x.clientWidth]));
+            for (const [sw, cw] of rows) expect(sw, 'header row overflows').toBeLessThanOrEqual(cw + 1);
+            await expect(ui.locator('.hdr .opacity input')).toHaveCount(mode === 'overlay' ? 1 : 0);
+          });
+
+          await test.step('drawing: blend, opacity, selection outline', async () => {
+            const p = (await designProbe(h, { white: [0.5, 0.9], button: [0.15, 0.72] }))!;
+            expect(p.pink, 'selection outline drawn').toBeGreaterThan(20);
+            const [r, g, b] = p.px.white;
+            if (mode === 'diff') expect(Math.max(r, g, b), `difference of two white areas is black: ${p.px.white}`).toBeLessThan(25);
+            else expect(Math.min(r, g, b), `white stays white: ${p.px.white}`).toBeGreaterThan(230);
+            if (mode === 'overlay') {
+              const slider = ui.locator('.hdr .opacity input');
+              await slider.fill('1');
+              await expect.poll(async () => (await designProbe(h, { button: [0.15, 0.72] }))!.px.button[0], { message: 'opacity 1 = build colour' }).toBeGreaterThan(55);
+              await slider.fill('0');
+              await expect.poll(async () => (await designProbe(h, { button: [0.15, 0.72] }))!.px.button[0], { message: 'opacity 0 = design colour' }).toBeLessThan(25);
+              await slider.fill('0.5');
+            }
+          });
+
+          await test.step('switching modes resizes and re-snaps the window', async () => {
+            if (mode === 'side') {
+              await pressInPlugin(h, 'o');
+              await expectSnapWidth(h, expectedWidth('overlay', W), 'O → Overlay');
+              await expectOverFrame(h, 'overlay', 'O → Overlay');
+              await ui.locator('.hdr .view-modes [data-value="side"]').click();
+            } else {
+              await ui.locator('.hdr .view-modes [data-value="side"]').click();
+              await expectSnapWidth(h, W, 'back to Side by side');
+              await expectOverFrame(h, 'side', 'Side by side');
+              await pressInPlugin(h, key);
+            }
+            await expectSnapWidth(h, expectedWidth(mode, W), `back to ${mode}`);
+            await expectOverFrame(h, mode, `back to ${mode}`);
+          });
+
+          await test.step('arrow keys move the build screenshot; the Align popover shows it', async () => {
+            const before = mode === 'side' ? await buildEdge(h) : null;
+            await pressInPlugin(h, 'ArrowRight', 5);
+            if (mode === 'side') {
+              await expect.poll(async () => Math.abs((await buildEdge(h))! - before! - 5 * zoom), { message: 'build pane moved by 5 design px' }).toBeLessThanOrEqual(1);
+            }
+            const pop = await openAlign(h);
+            await expect(pop.locator('.align-readout')).toContainText('x 5');
+            await page.keyboard.press('Escape');
+            await expect(pop).toHaveCount(0);
+            await pressInPlugin(h, 'ArrowLeft', 5);
+            await expectOverFrame(h, mode, 'after moving back');
+          });
+        });
+      }
+    }
+  }
+
+  test('without a build screenshot Overlay / Difference are disabled', async ({ page }) => {
+    const h = await openHarness(page, { ...snapCompareOptions('overlay', 640, 1), withShot: false });
+    for (const m of ['overlay', 'diff']) {
+      const b = h.ui.locator(`.hdr .view-modes [data-value="${m}"]`);
+      await expect(b).toBeDisabled();
+      await expect(b).toHaveAttribute('title', 'Add a screenshot first');
+    }
+    await expect(h.ui.locator('.hdr .view-modes [data-value="side"]')).toHaveAttribute('aria-pressed', 'true');
+    await expectSnapWidth(h, 640, 'two panes');
+    await pressInPlugin(h, 'o');
+    await page.waitForTimeout(400);
+    await expectSnapWidth(h, 640, 'O does nothing');
+    await expect(h.ui.locator('.hdr [aria-label="Align"]')).toBeDisabled();
+  });
+
+  test('the compare view is remembered per placement', async ({ page }) => {
+    const h = await openHarness(page, snapCompareOptions('side', 640, 1));
+    await h.ui.locator('.hdr .view-modes [data-value="overlay"]').click();
+    await expectSnapWidth(h, 320, 'Overlay in Snap');
+    await choose(h, 'float');
+    await expect(h.ui.locator('.compare .seg [data-value="side"], .view-modes [data-value="side"]').first()).toHaveAttribute('aria-pressed', 'true');
+    await choose(h, 'snap');
+    await expect(h.ui.locator('.hdr .view-modes [data-value="overlay"]')).toHaveAttribute('aria-pressed', 'true');
+    await expectSnapWidth(h, 320, 'Overlay again in Snap');
+    await expectOverFrame(h, 'overlay', 'Overlay again');
+    expect((await h.storage<{ compareModes: Record<string, string> }>('defaults')).compareModes).toMatchObject({ snap: 'overlay', float: 'side' });
+  });
+});
+
+/** Build pane: x of the blue button's left edge (CSS px), or null. */
+async function buildEdge(h: Harness) {
+  return h.ui.evaluate(() => {
+    const c = document.querySelector('.snap-pane.build canvas') as HTMLCanvasElement | null;
+    if (!c) return null;
+    const ctx = c.getContext('2d')!;
+    const sx = c.width / c.getBoundingClientRect().width;
+    const img = ctx.getImageData(0, 0, c.width, c.height).data;
+    const blue = (x: number, y: number) => { const i = (y * c.width + x) * 4; return img[i] < 90 && img[i + 1] > 120 && img[i + 2] > 220; };
+    for (let y = Math.floor(c.height * 0.5); y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) if (blue(x, y)) return x / sx;
+    }
+    return null;
+  });
+}

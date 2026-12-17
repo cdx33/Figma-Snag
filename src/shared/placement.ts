@@ -65,7 +65,12 @@ export interface SnapView {
    * the canvas zoom) and no longer line up with the canvas until the next snap.
    */
   resized?: boolean;
-  /** Snags / Settings column: added beside the build pane, drawn over it, or closed. */
+  /**
+   * 2: design pane + build pane (Side by side). 1: design pane only — Overlay / Difference
+   * draw the build screenshot on top of it, so there's no build pane (buildW = 0).
+   */
+  panes: 1 | 2;
+  /** Snags / Settings column: added beside the panes, drawn over them, or closed. */
   side: 'none' | 'beside' | 'overlay';
   sideW: number;
   header: number;
@@ -99,6 +104,8 @@ export function snapLayout(input: {
   offset?: Offset;
   /** Open the Snags / Settings column. */
   side?: boolean;
+  /** 1 = design pane only (Overlay / Difference). Default 2 (Side by side). */
+  panes?: 1 | 2;
 }): SnapResult {
   const { frame, viewport: vp } = input;
   const z = input.zoom > 0 ? input.zoom : 1;
@@ -130,12 +137,19 @@ export function snapLayout(input: {
     return { ok: false, reason: 'offscreen' };
   }
 
+  const panes = input.panes === 1 ? 1 : 2;
   let designW = designFull, buildW = designFull;
-  if (designW + buildW > availW) {
-    buildW = Math.max(MIN_BUILD, availW - designW);
-    designW = availW - buildW;
+  if (panes === 1) {
+    // One pane: the frame's on-screen width (past 320 px: background right of the frame).
+    buildW = 0;
+    designW = Math.min(availW, Math.max(designFull, SNAP_MIN_W));
+  } else {
+    if (designW + buildW > availW) {
+      buildW = Math.max(MIN_BUILD, availW - designW);
+      designW = availW - buildW;
+    }
+    if (designW + buildW < SNAP_MIN_W) buildW = Math.min(SNAP_MIN_W, availW) - designW;
   }
-  if (designW + buildW < SNAP_MIN_W) buildW = Math.min(SNAP_MIN_W, availW) - designW;
   const panesW = designW + buildW;
   const side: SnapView['side'] = !input.side ? 'none' : roomW - panesW >= SIDE_W ? 'beside' : 'overlay';
   const paneH = Math.max(Math.min(paneHFull, availH - HEADER_H), Math.min(MIN_PANE_H, availH - HEADER_H));
@@ -152,25 +166,27 @@ export function snapLayout(input: {
     fullH: r(fh),
     frameW: frame.width,
     frameH: frame.height,
+    panes,
     side,
     sideW: side === 'none' ? 0 : side === 'beside' ? SIDE_W : Math.min(SIDE_W, r(panesW)),
     header: HEADER_H,
   };
-  const clamped = x !== idealX || y !== idealY || paneH < paneHFull || designW < designFull || buildW < designFull;
+  const clamped = x !== idealX || y !== idealY || paneH < paneHFull || designW < designFull || (panes === 2 && buildW < designFull);
   const width = view.designW + view.buildW + (side === 'beside' ? SIDE_W : 0);
   return { ok: true, window: { x, y, width, height: view.paneH + HEADER_H }, view, clamped };
 }
 
 /**
- * The user resized the snapped window: zoom both panes to fit it (design and build the same
- * width, frame aspect ratio kept, nothing scrolled). The side column stays beside the panes
+ * The user resized the snapped window: zoom the panes to fit it (design and build the same
+ * width — or the design pane alone in Overlay / Difference — frame aspect ratio kept, nothing scrolled). The side column stays beside the panes
  * while they keep SNAP_MIN_W, otherwise it's drawn over them.
  */
 export function fitSnapView(view: SnapView, size: Size): SnapView {
   const W = Math.max(0, Math.round(size.width)), H = Math.max(0, Math.round(size.height));
   const side: SnapView['side'] = view.side === 'none' ? 'none' : W - SIDE_W >= SNAP_MIN_W ? 'beside' : 'overlay';
   const panesW = W - (side === 'beside' ? SIDE_W : 0);
-  const designW = Math.floor(panesW / 2), buildW = panesW - designW;
+  // Side by side: two equal panes. Overlay / Difference: one pane, the whole width.
+  const designW = view.panes === 1 ? panesW : Math.floor(panesW / 2), buildW = panesW - designW;
   const paneH = Math.max(0, H - view.header);
   const fw = view.frameW > 0 ? view.frameW : 1, fh = view.frameH > 0 ? view.frameH : 1;
   const scale = Math.max(0.01, Math.min(designW / fw, paneH / fh));

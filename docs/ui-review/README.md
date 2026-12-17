@@ -27,3 +27,13 @@ The compact placement menu appears only where the three buttons don't fit: Snap 
 **Snap after a resize** (`snap-resized.png`): the window was dragged smaller, so both panes show the whole frame zoomed to fit, centred. The "Resized — press S or ↻ to re-snap" hint is shown, and Follow is off.
 
 ![](snap-resized.png)
+
+## Snap compare views
+
+Each view × Snap width (Side by side) × zoom. The frame is sized per cell so Side by side is exactly the width; Overlay and Difference are one pane (half the width, at least 320 px).
+
+| | 360 · 100% | 360 · 200% | 640 · 100% | 640 · 200% | 900 · 100% | 900 · 200% |
+| --- | --- | --- | --- | --- | --- | --- |
+| Side by side | ![](snap-side-360-z1.png) | ![](snap-side-360-z2.png) | ![](snap-side-640-z1.png) | ![](snap-side-640-z2.png) | ![](snap-side-900-z1.png) | ![](snap-side-900-z2.png) |
+| Overlay | ![](snap-overlay-360-z1.png) | ![](snap-overlay-360-z2.png) | ![](snap-overlay-640-z1.png) | ![](snap-overlay-640-z2.png) | ![](snap-overlay-900-z1.png) | ![](snap-overlay-900-z2.png) |
+| Difference | ![](snap-diff-360-z1.png) | ![](snap-diff-360-z2.png) | ![](snap-diff-640-z1.png) | ![](snap-diff-640-z2.png) | ![](snap-diff-900-z1.png) | ![](snap-diff-900-z2.png) |

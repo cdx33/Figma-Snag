@@ -194,6 +194,7 @@ const rpc: { [K in keyof Rpc]: (...args: Parameters<Rpc[K]>) => Promise<ReturnTy
   resizeEnd: () => win.resizeEnd(),
   resetSize: () => win.resetSize(),
   setSnapSide: (open) => win.setSnapSide(open),
+  setSnapPanes: (single) => win.setSnapPanes(single),
   setPlacement: (mode) => win.setPlacement(mode),
   setFollow: (on) => win.setFollow(on),
   resnap: () => win.snap(),
@@ -237,6 +238,8 @@ async function start() {
     await figma.clientStorage.deleteAsync(LEGACY_DOCK_KEY);
   }
   win.offset = defaults.snapOffset;
+  // Snap's compare view decides the panes; the UI corrects it if there's no build screenshot.
+  win.panes = defaults.compareModes.snap === 'side' ? 2 : 1;
   const ui = await win.load();
   figma.showUI(__html__, { ...ui, themeColors: true, title: 'Figma Snag' });
   const windowState = win.open(resolveOpenPlacement(defaults.placementOnOpen, defaults.lastPlacement));

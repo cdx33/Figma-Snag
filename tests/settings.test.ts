@@ -36,6 +36,16 @@ describe('settings defaults', () => {
     expect(DEFAULT_DEFAULTS.snapOffset.dx).toBe(0);
   });
 
+  it('remembers the compare view per placement; drops unknown modes', () => {
+    expect(DEFAULT_DEFAULTS.compareModes).toEqual({ float: 'side', dock: 'side', snap: 'side' });
+    expect(normalizeDefaults({ compareModes: { snap: 'overlay', dock: 'diff', float: 'blend' } }).compareModes)
+      .toEqual({ float: 'side', dock: 'diff', snap: 'overlay' });
+    expect(normalizeDefaults({ compareModes: 'overlay' }).compareModes).toEqual(DEFAULT_DEFAULTS.compareModes);
+    const a = normalizeDefaults(undefined);
+    a.compareModes.snap = 'diff';
+    expect(DEFAULT_DEFAULTS.compareModes.snap).toBe('side');
+  });
+
   it('presets the form from defaults', () => {
     const line = 'Inter 17/22, #1C1C1E';
     expect(formPreset(DEFAULT_DEFAULTS, 'android', line)).toEqual({ severity: 'P2', platform: 'android', expected: undefined, comment: false });

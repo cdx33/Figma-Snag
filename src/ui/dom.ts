@@ -75,12 +75,16 @@ export interface SegOption<T extends string> {
   label: string | Node;
   title?: string;
   class?: string;
+  /** Accessible name when the label is an icon. */
+  ariaLabel?: string;
+  disabled?: boolean;
 }
-export function segmented<T extends string>(options: SegOption<T>[], value: T, onChange: (v: T) => void, label?: string) {
-  return h('div', { class: 'seg', role: 'group', 'aria-label': label }, options.map((o) =>
+export function segmented<T extends string>(options: SegOption<T>[], value: T, onChange: (v: T) => void, label?: string, groupClass = '') {
+  return h('div', { class: `seg ${groupClass}`.trim(), role: 'group', 'aria-label': label }, options.map((o) =>
     h('button', {
       class: [o.class, o.value === value ? 'on' : ''].filter(Boolean).join(' '),
-      title: o.title, 'aria-pressed': String(o.value === value), onclick: () => onChange(o.value),
+      title: o.title, 'aria-label': o.ariaLabel, 'aria-pressed': String(o.value === value), disabled: o.disabled,
+      'data-value': o.value, onclick: () => onChange(o.value),
     }, o.label)));
 }
 

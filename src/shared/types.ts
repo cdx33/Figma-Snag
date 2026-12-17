@@ -4,6 +4,9 @@ export type Platform = 'ios' | 'android';
 /** The platform(s) a snag applies to. */
 export type SnagPlatform = Platform | 'both';
 export type Status = 'open' | 'resolved';
+/** Compare view: design next to build, build over design, or the difference of the two. */
+export type ViewMode = 'side' | 'overlay' | 'diff';
+export const VIEW_MODES: readonly ViewMode[] = ['side', 'overlay', 'diff'];
 export type StorageMode = 'local' | 'file';
 export type SpecKind = 'text' | 'icon' | 'container' | 'image';
 

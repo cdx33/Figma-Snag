@@ -69,6 +69,8 @@ export class WindowManager {
   sizes: SizeMemory = {};
   /** Follow was on when the user resized the snapped window: turn it back on at the next snap. */
   private resumeFollow = false;
+  /** Snap: 2 = design + build pane (Side by side), 1 = design pane only (Overlay / Difference). */
+  panes: 1 | 2 = 2;
   /** Snap: Snags/Settings column open. */
   private side = false;
   private snappedFrame = '';
@@ -214,6 +216,19 @@ export class WindowManager {
     return this.snap(false, this.frameRect);
   }
 
+  setSnapPanes(single: boolean): WindowState {
+    const panes = single ? 1 : 2;
+    if (this.panes === panes) return this.windowState();
+    this.panes = panes;
+    if (this.state.mode !== 'snap' || !this.frameRect) return this.windowState();
+    if (this.view?.resized) {
+      // Keep the user's size: re-fit one pane / two panes into it.
+      this.view = fitSnapView({ ...this.view, panes }, this.size);
+      return this.windowState();
+    }
+    return this.snap(false, this.frameRect);
+  }
+
   /** Dock right: remembered width (and height, when set and it fits), full height otherwise. */
   private dock(): WindowState {
     const mem = this.sizes.dock;
@@ -269,6 +284,7 @@ export class WindowManager {
     if (!canReposition()) return this.fail('no-reposition');
     const layout = snapLayout({ frame, viewport: figma.viewport.bounds, zoom: figma.viewport.zoom, offset: this.offset,
       side: this.side,
+      panes: this.panes,
     });
     if (!layout.ok) {
       if (this.state.mode === 'snap' && !entering) return this.windowState(SNAP_MESSAGES[layout.reason]); // keep the last snap while following

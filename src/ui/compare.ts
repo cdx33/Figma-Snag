@@ -3,6 +3,7 @@ import { bytesLabel, num } from '../shared/format';
 import { designToShot, STATUS_BAR } from '../shared/geometry';
 import { PLATFORM_LABEL, type Platform } from '../shared/types';
 import { clear, disclosure, h, MOD, openSheet, segmented, toast } from './dom';
+import { saveDefaults } from './prefs';
 import { call } from './rpc';
 import { loadAlign, loadShot, NEARLY_FULL, prepareScreenshot, removeShot, saveAlignSoon, saveShot, shotKey, STORAGE_LIMIT, StorageFullError, usedBytes } from './screenshots';
 import { shotListView } from './shotList';
@@ -122,13 +123,82 @@ function alignChanged() {
   if (f && init) saveAlignSoon(init.storageKey, f.id, state.platform, state.align);
   changed();
 }
+export const NEED_SHOT = 'Add a screenshot first';
+/**
+ * Overlay / Difference need a build screenshot. While it's loading — or not looked up yet
+ * for this screen and platform — assume it's there, so Snap doesn't grow and shrink again.
+ */
+const canOverlay = () => !!state.shot || state.shotLoading || (!!state.frame && loadedFor !== `${state.frame.id}|${state.platform}`);
+/** The compare view actually shown: Side by side while there's no build screenshot. */
+export function effectiveMode(): ViewMode {
+  return canOverlay() ? state.mode : 'side';
+}
+/** Switch the compare view; remembered for the current placement. */
 export function setMode(m: ViewMode) {
+  if (m !== 'side' && !canOverlay()) {
+    toast(NEED_SHOT, true);
+    return;
+  }
   state.mode = m;
+  const placement = state.init?.window.mode ?? 'float';
+  if (state.defaults.compareModes[placement] !== m) saveDefaults({ compareModes: { ...state.defaults.compareModes, [placement]: m } });
   changed();
 }
 /** D / O shortcuts: switch to the mode, or back to side by side if already there. */
 export function toggleMode(m: Exclude<ViewMode, 'side'>) {
-  setMode(state.mode === m ? 'side' : m);
+  setMode(effectiveMode() === m ? 'side' : m);
+}
+
+const MODE_ICON: Record<ViewMode, string> = { side: '◫', overlay: '◩', diff: 'Δ' };
+const MODE_LABEL: Record<ViewMode, string> = { side: 'Side by side', overlay: 'Overlay', diff: 'Difference' };
+const MODE_TIP: Record<ViewMode, string> = { side: 'Design next to build', overlay: 'Build over design (O)', diff: 'Highlights pixels that differ (D)' };
+
+/** Side by side · Overlay · Difference. `short`: icons (the full name is the tooltip). */
+export function modeControl(short = false): HTMLElement {
+  const ok = canOverlay();
+  const modes: ViewMode[] = ['side', 'overlay', 'diff'];
+  return segmented<ViewMode>(modes.map((m) => ({
+    value: m,
+    label: short ? MODE_ICON[m] : MODE_LABEL[m],
+    ariaLabel: MODE_LABEL[m],
+    title: m !== 'side' && !ok ? NEED_SHOT : short ? `${MODE_LABEL[m]} — ${MODE_TIP[m]}` : MODE_TIP[m],
+    disabled: m !== 'side' && !ok,
+  })), effectiveMode(), setMode, 'View', short ? 'icons view-modes' : 'view-modes');
+}
+
+/**
+ * Build screenshot opacity (Overlay). `redraw` repaints just the drawing while dragging.
+ * `label: false` drops the word (narrow headers); the tooltip and aria-label stay.
+ */
+export function opacityControl(redraw: () => void, width = 96, label = true): HTMLElement {
+  return h('label', { class: 'opacity', title: 'Build screenshot opacity' }, label ? h('span', { class: 'muted' }, 'Opacity') : null,
+    h('input', {
+      type: 'range', min: '0', max: '1', step: '0.05', value: String(state.opacity), 'aria-label': 'Opacity', style: `width:${width}px`,
+      oninput: (e: Event) => {
+        state.opacity = Number((e.target as HTMLInputElement).value);
+        redraw();
+      },
+    }));
+}
+
+/** Readout of the build screenshot's alignment, e.g. " · x 0 · y 0 · 100%". */
+export function alignReadout() {
+  const a = state.align;
+  return ` · x ${num(a.dx)} · y ${num(a.dy)} · ${num(a.scale * 100)}%`;
+}
+
+/** The Adjust alignment controls (Compare tab disclosure, Snap's Align popover). */
+export function alignControls(): HTMLElement[] {
+  const a = state.align;
+  return [
+    h('div', { class: 'row' },
+      h('button', { class: 'icon', title: 'Shrink screenshot (−)', 'aria-label': 'Shrink screenshot', onclick: () => zoomShot(-0.005) }, '−'),
+      h('button', { class: 'icon', title: 'Enlarge screenshot (+)', 'aria-label': 'Enlarge screenshot', onclick: () => zoomShot(0.005) }, '+'),
+      h('button', { title: 'Fit screenshot to the screen width (F)', onclick: fitWidth }, 'Fit width'),
+      h('label', { title: 'Hide the status bar area in both images (B)' },
+        h('input', { type: 'checkbox', checked: a.skipStatusBar, onchange: toggleStatusBar }), 'Skip status bar')),
+    h('div', { class: 'muted small' }, 'Move: arrow keys (Shift = 10 px) · Scale: + / − · Fit: F · Status bar: B'),
+  ];
 }
 export function setPlatform(p: Platform) {
   state.platform = p;
@@ -298,7 +368,8 @@ function drawViewer() {
   // Measure only once attached; the ResizeObserver redraws after attaching.
   if (!f || !viewer.isConnected || viewer.clientWidth === 0) return;
   const avail = Math.max(120, viewer.clientWidth - 16 - 2);
-  const side = state.mode === 'side';
+  const mode = effectiveMode();
+  const side = mode === 'side';
   const z = side ? (avail - 8) / 2 / f.width : avail / f.width;
   const cols = h('div', { class: 'cols' });
   if (side) {
@@ -313,7 +384,7 @@ function drawViewer() {
     } else cols.append(dropzone(true));
   } else {
     const c = h('canvas', { title: pickCallback ? 'Click to pick a colour' : '' });
-    draw(c, z, state.shot ? (state.mode as 'overlay' | 'diff') : 'design');
+    draw(c, z, state.shot ? (mode as 'overlay' | 'diff') : 'design');
     c.addEventListener('click', (ev) => pickAt(ev, z));
     cols.append(c);
     if (!state.shot) cols.append(dropzone(false));
@@ -334,21 +405,7 @@ function drawViewer() {
 }
 
 function renderModeRow() {
-  const hasShot = !!state.shot;
-  clear(modeRow,
-    segmented<ViewMode>([
-      { value: 'side', label: 'Side by side', title: 'Design next to build' },
-      { value: 'overlay', label: 'Overlay', title: 'Build over design (O)' },
-      { value: 'diff', label: 'Difference', title: 'Highlights pixels that differ (D)' },
-    ], state.mode, setMode, 'View'),
-    state.mode === 'overlay' && hasShot ? h('label', { class: 'opacity', title: 'Build screenshot opacity' }, h('span', { class: 'muted' }, 'Opacity'),
-      h('input', {
-        type: 'range', min: '0', max: '1', step: '0.05', value: String(state.opacity),
-        oninput: (e: Event) => {
-          state.opacity = Number((e.target as HTMLInputElement).value);
-          drawViewer();
-        },
-      })) : null);
+  clear(modeRow, modeControl(), effectiveMode() === 'overlay' && state.shot ? opacityControl(drawViewer) : null);
 }
 
 async function removeCurrentShot() {
@@ -375,14 +432,7 @@ function renderExtras() {
   clear(extras,
     pickCallback ? h('div', { class: 'banner warn' }, h('span', { class: 'grow' }, 'Click a pixel on the build screenshot to measure its colour.'),
       h('button', { onclick: cancelPick, title: 'Cancel (Esc)' }, 'Cancel')) : null,
-    hasShot ? disclosure('align', ['Adjust alignment', h('span', { class: 'readout' }, ` · x ${num(a.dx)} · y ${num(a.dy)} · ${num(a.scale * 100)}%`)],
-      h('div', { class: 'row' },
-        h('button', { class: 'icon', title: 'Shrink screenshot (−)', 'aria-label': 'Shrink screenshot', onclick: () => zoomShot(-0.005) }, '−'),
-        h('button', { class: 'icon', title: 'Enlarge screenshot (+)', 'aria-label': 'Enlarge screenshot', onclick: () => zoomShot(0.005) }, '+'),
-        h('button', { title: 'Fit screenshot to the screen width (F)', onclick: fitWidth }, 'Fit width'),
-        h('label', { title: 'Hide the status bar area in both images (B)' },
-          h('input', { type: 'checkbox', checked: a.skipStatusBar, onchange: toggleStatusBar }), 'Skip status bar')),
-      h('div', { class: 'muted small' }, 'Move: arrow keys (Shift = 10 px) · Scale: + / − · Fit: F · Status bar: B')) : null,
+    hasShot ? disclosure('align', ['Adjust alignment', h('span', { class: 'readout' }, alignReadout())], ...alignControls()) : null,
     usage >= STORAGE_LIMIT * NEARLY_FULL ? h('div', { class: 'banner warn' },
       h('span', { class: 'grow' }, `Screenshot storage nearly full (${bytesLabel(usage)} of ${bytesLabel(STORAGE_LIMIT)}).`),
       h('button', { onclick: openShotManager }, 'Remove oldest')) : null);

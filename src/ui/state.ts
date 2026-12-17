@@ -1,10 +1,10 @@
 import type { ElementInfo, FrameInfo, InitData } from '../shared/messages';
 import { DEFAULT_DEFAULTS, type Defaults } from '../shared/settings';
-import { DEFAULT_ALIGN, type Align, type Platform, type Severity, type Snag } from '../shared/types';
+import { DEFAULT_ALIGN, type Align, type Platform, type Severity, type Snag, type ViewMode } from '../shared/types';
 
 export type Tab = 'compare' | 'snags';
 export type View = 'main' | 'settings';
-export type ViewMode = 'side' | 'overlay' | 'diff';
+export type { ViewMode };
 
 export interface Shot {
   key: string;

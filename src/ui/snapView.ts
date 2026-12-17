@@ -1,6 +1,6 @@
 import { SIDE_W, type SnapView } from '../shared/placement';
 import { PLATFORM_LABEL } from '../shared/types';
-import { acceptScreenshotFile, chooseFile, drawRegion, isPicking, pickAt } from './compare';
+import { acceptScreenshotFile, alignControls, alignReadout, chooseFile, drawRegion, effectiveMode, isPicking, pickAt } from './compare';
 import { clear, ensureChildren, h, MOD } from './dom';
 import { saveDefaults } from './prefs';
 import { openPopover, type Popover } from './layer';
@@ -47,6 +47,13 @@ panes.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 let dragDepth = 0;
+// Overlay / Difference have no build pane: dropping on the design pane works too.
+designPane.addEventListener('dragover', (e) => e.preventDefault());
+designPane.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer?.files?.[0];
+  if (file) acceptScreenshotFile(file);
+});
 buildPane.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; buildPane.classList.add('drag'); });
 buildPane.addEventListener('dragover', (e) => e.preventDefault());
 buildPane.addEventListener('dragleave', () => { if (--dragDepth <= 0) buildPane.classList.remove('drag'); });
@@ -58,10 +65,16 @@ buildPane.addEventListener('drop', (e) => {
   if (file) acceptScreenshotFile(file);
 });
 
+/** Overlay / Difference: the build screenshot is drawn on the design pane; no build pane. */
+const singlePane = () => effectiveMode() !== 'side';
+
 function drawPanes(v: SnapView) {
   const f = state.frame;
+  const single = singlePane();
   designPane.style.width = `${v.designW}px`;
-  buildPane.style.width = `${v.buildW}px`;
+  // Until the main thread answers setSnapPanes the view may still have a build pane: hide it.
+  buildPane.style.width = `${single ? 0 : v.buildW}px`;
+  buildPane.hidden = single;
   panes.style.height = `${v.paneH}px`;
   if (!f || f.id !== v.frameId) {
     clear(designPane, h('div', { class: 'snap-note' }, 'Loading…'));
@@ -73,6 +86,18 @@ function drawPanes(v: SnapView) {
   const fitW = f.width * v.scale;
   const dx = v.resized ? -Math.round((v.designW - fitW) / 2) : s.x;
   const bx = v.resized ? -Math.round((v.buildW - fitW) / 2) : s.x;
+  if (single) {
+    // Build over design at the same scale and position (alignment, scale, status bar included).
+    const mode = effectiveMode() as 'overlay' | 'diff';
+    const d = h('canvas', { title: isPicking() ? 'Click to pick a colour' : mode === 'overlay' ? 'Build over design' : 'Difference (black = identical)' });
+    drawRegion(d, v.scale, state.shot ? mode : 'design', { x: dx, y: s.y, width: v.designW, height: v.paneH });
+    d.addEventListener('click', (ev) => pickAt(ev, v.scale, dx, s.y));
+    clear(designPane, d);
+    designPane.classList.toggle('pick', isPicking());
+    clear(buildPane);
+    return;
+  }
+  designPane.classList.remove('pick');
   const d = h('canvas', { title: v.resized ? 'Design (zoomed to fit)' : 'Design (same scale as the canvas)' });
   drawRegion(d, v.scale, 'design', { x: dx, y: s.y, width: v.designW, height: v.paneH });
   clear(designPane, d);
@@ -155,9 +180,50 @@ function syncTunePopover() {
   }
 }
 
+// ---------- Align: Adjust alignment of the build screenshot (all three modes) ----------
+
+let aligning = false;
+let alignPop: Popover | null = null;
+let alignSig = '';
+function alignContent(): Node[] {
+  return [
+    h('div', { class: 'row between' }, h('b', {}, 'Adjust alignment'), h('span', { class: 'readout align-readout' }, alignReadout().replace(/^ · /, '')),
+      h('button', { class: 'ghost icon', 'aria-label': 'Close', onclick: () => { aligning = false; changed(); } }, '✕')),
+    ...alignControls(),
+  ];
+}
+function syncAlignPopover() {
+  if (!aligning || !state.shot) {
+    alignPop?.close();
+    alignPop = null;
+    aligning = false;
+    return;
+  }
+  const a = state.align;
+  const sig = `${a.dx},${a.dy},${a.scale},${a.skipStatusBar}`;
+  if (!alignPop) {
+    alignSig = sig;
+    alignPop = openPopover({
+      anchor: () => document.querySelector<HTMLElement>('.hdr [aria-label=Align]') ?? document.querySelector<HTMLElement>('.hdr .snap-more'),
+      label: 'Adjust alignment', className: 'align-pop', align: 'start', content: alignContent(),
+      onClose: () => { alignPop = null; if (aligning) { aligning = false; changed(); } },
+    });
+  } else if (sig !== alignSig) {
+    alignSig = sig;
+    alignPop.setContent(alignContent());
+  }
+}
+export const isAligning = () => aligning;
+export function toggleAligning() {
+  aligning = !aligning && !!state.shot;
+  if (aligning) tuning = false;
+  changed();
+}
+
 export const isTuning = () => tuning;
 export function toggleTuning() {
   tuning = !tuning;
+  if (tuning) aligning = false;
   changed();
 }
 
@@ -195,6 +261,7 @@ export function stopTuning() {
 
 /** After each render (the ◎ anchor exists only once the header is rendered). */
 export function afterRenderSnap() {
-  if (state.init?.window.mode !== 'snap') tuning = false;
+  if (state.init?.window.mode !== 'snap') tuning = aligning = false;
   syncTunePopover();
+  syncAlignPopover();
 }

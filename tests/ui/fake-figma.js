@@ -9,6 +9,7 @@
     zoom: 1, frame: { x: 100, y: 120 }, framePx: null, // framePx: where the frame sits on screen
     seed: {}, select: '1:4', canvasEdge: 'clip', // 'clip': window can extend under the panel; 'cap': Figma caps it
     titleBar: 40, border: 1,
+    frameSize: null, // { w, h }: the Login frame's size (default 375×812); children scale with it
   }, window.__HARNESS || {});
 
   const canvasW = cfg.pageW - cfg.panelW, canvasH = cfg.pageH;
@@ -38,7 +39,8 @@
     set selection(v) { selection = v; setTimeout(() => emit('selectionchange'), 0); },
     on() {}, off() {},
   };
-  const FW = 375, FH = 812;
+  const FW = cfg.frameSize ? cfg.frameSize.w : 375, FH = cfg.frameSize ? cfg.frameSize.h : 812;
+  const K = FW / 375; // child layers keep their place relative to the frame
   function drawScreen(x, w, h, tint) {
     x.fillStyle = '#ffffff'; x.fillRect(0, 0, w, h);
     x.fillStyle = tint; x.fillRect(0, 0, w, h * 0.11);
@@ -52,7 +54,8 @@
     const c = new OffscreenCanvas(w, h); draw(c.getContext('2d'), w, h);
     return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
   }
-  function node(id, type, name, parent, rel, props = {}) {
+  function node(id, type, name, parent, rel0, props = {}) {
+    const rel = parent && parent.type !== 'PAGE' ? { x: rel0.x * K, y: rel0.y * K, width: rel0.width * K, height: rel0.height * K } : rel0;
     const n = {
       id, type, name, parent, visible: true, removed: false, width: rel.width, height: rel.height, children: [],
       get absoluteBoundingBox() { const p = parent && parent.absoluteBoundingBox; return { x: (p ? p.x : cfg.frame.x) + rel.x, y: (p ? p.y : cfg.frame.y) + rel.y, width: rel.width, height: rel.height }; },
@@ -186,9 +189,9 @@
   if (cfg.select) selection = [nodes.get(cfg.select)];
   if (cfg.withShot) {
     // A build screenshot for iOS: like the design, with the button a little lighter.
-    window.__shotReady = png(FW * 2, FH * 2, (x, w, h) => { drawScreen(x, w, h, '#dfe3ff'); x.fillStyle = 'rgba(255,255,255,.25)'; x.fillRect(w * 0.08, h * 0.7, w * 0.84, h * 0.07); })
+    window.__shotReady = png(Math.round(FW * 2), Math.round(FH * 2), (x, w, h) => { drawScreen(x, w, h, '#dfe3ff'); x.fillStyle = 'rgba(255,255,255,.25)'; x.fillRect(w * 0.08, h * 0.7, w * 0.84, h * 0.07); })
       .then((bytes) => {
-        storage.set('shot:KEY:1:2:ios', { bytes, mime: 'image/png', width: FW * 2, height: FH * 2 });
+        storage.set('shot:KEY:1:2:ios', { bytes, mime: 'image/png', width: Math.round(FW * 2), height: Math.round(FH * 2) });
         storage.set('shot-index', [{ key: 'shot:KEY:1:2:ios', bytes: bytes.length, createdAt: new Date().toISOString(), frameName: 'Login', fileName: 'Shop App', platform: 'ios' }]);
       });
   }

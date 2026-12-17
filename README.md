@@ -48,12 +48,12 @@ The header is the same in every window placement (Float, Dock right, Snap to scr
 
 ```
 Row 1: [Compare | Snags 3]            (Follow ◯ in Snap)  [▭ ⇥ ⧉]  [⚙]
-Row 2: [iOS | Android]  (↻ ◎ in Snap)                     [?]  [+ Snag]
+Row 2: [iOS | Android]  (in Snap: [◫ ◩ Δ] opacity ↻ ◎ ⇆)   [?]  [+ Snag]
 ```
 
 Below it is the selected-element bar (Float and Dock), then the content. ⚙ opens Settings in the content area and stays pressed. Click it again or press Esc to close. When the window is 640 px or wider, the preview sits on the left and details or snags on the right.
 
-**Compare.** Select any layer inside a top-level frame. Pick iOS or Android beside the screenshot actions, then drop, paste (⌘V / Ctrl+V) or choose a build screenshot. Switch between **Side by side**, **Overlay** (with an opacity slider) and **Difference**.
+**Compare.** Select any layer inside a top-level frame. Pick iOS or Android beside the screenshot actions, then drop, paste (⌘V / Ctrl+V) or choose a build screenshot. Switch between **Side by side**, **Overlay** (with an opacity slider) and **Difference**. Overlay and Difference need a build screenshot: without one they're disabled ("Add a screenshot first"). Each placement (Float, Dock right, Snap) remembers its own view.
 
 **+ Snag** (N) opens a sheet over the lower half of the window, so the preview stays visible. Type the description first. Severity and platform come preset from your defaults. "Details" holds the expected-spec chip and the colour picker. Save with ⌘↵ / Ctrl+↵ and close with Esc.
 
@@ -83,7 +83,12 @@ The header has one placement control next to the tabs: icons with tooltips, or a
 - **Float** ▭ (default): a normal window. The size and position are remembered.
 - **Dock right** ⇥ (Shift+D): about 380 px wide and as tall as the canvas, at its right edge. Going back to Float restores the previous size and position.
 - **Snap to screen** ⧉ (S): the window lies over the selected screen, with the header above the frame. The design pane covers the frame exactly, at the canvas zoom. The build screenshot pane sits directly to its right at the same scale.
-  - **Size:** every snap sizes the window to the frame as it is on screen now: twice the frame's width (design + build), plus the side column when it's open, by the frame's height plus the header. This covers the first snap, Re-snap ↻, S, a double-click on the grip, and every Follow re-snap. Zoom in and the next snap is bigger; zoom out and it's smaller. No remembered size limits it; only the visible canvas does.
+  - **Compare views** sit in the header's second row (O / D as elsewhere):
+    - **Side by side** ◫: the design pane over the frame, the build pane to its right.
+    - **Overlay** ◩ / **Difference** Δ: the build screenshot is drawn on the design pane at the canvas scale and position, with the saved alignment, scale and "Skip status bar". There's no build pane, so the window shrinks to the frame's width (plus the side column) and re-snaps; the design stays exactly over the frame. Overlay adds an opacity slider to the row. Switching back to Side by side grows the window again.
+    - **Align** ⇆ opens Adjust alignment (−, +, Fit width, Skip status bar) in all three views; the arrow keys, + / −, F and B work too. The selected element stays outlined.
+    - When the row is too narrow, it tightens step by step: icon views, a shorter slider, then ↻ ◎ ⇆ move into a ⋯ menu, "+ Snag" becomes "+", and iOS / Android becomes one toggle button.
+  - **Size:** every snap sizes the window to the frame as it is on screen now: twice the frame's width (design + build), plus the side column when it's open, by the frame's height plus the header (once the frame's width in Overlay / Difference, at least 320 px). This covers the first snap, Re-snap ↻, S, a double-click on the grip, and every Follow re-snap. Zoom in and the next snap is bigger; zoom out and it's smaller. No remembered size limits it; only the visible canvas does.
   - **Snags** and **Settings** open as a 320 px column to the right of the build pane, so the design pane stays where it is. The selected-element bar sits at the top of that column. If there's no room on the canvas, the column is drawn over the build pane instead.
   - Frames bigger than the visible canvas are clamped to it. They keep the same scale, and the hidden part scrolls (mouse wheel scrolls both panes together). Near the right edge, the design pane gets narrower so the build pane keeps at least 160 px.
   - **Follow** (Snap only): the plugin checks the canvas view every 100 ms. Once you stop panning or zooming for about 250 ms, it snaps again, so the window grows as you zoom in and shrinks as you zoom out. Selecting another screen re-snaps too. If you drag the window yourself, Follow turns off ("Follow paused"). Re-snap ↻ or turning Follow on lines it up again.

@@ -80,6 +80,8 @@ export interface Rpc {
   resetSize(): WindowState;
   /** Snap: the Snags/Settings column opened or closed; widens the window when there's room. */
   setSnapSide(open: boolean): WindowState;
+  /** Snap: one pane (Overlay / Difference) or two (Side by side). Re-snaps when it changes. */
+  setSnapPanes(single: boolean): WindowState;
   /** Float · Dock right · Snap to screen. Returns the placement actually applied. */
   setPlacement(mode: Placement): WindowState;
   setFollow(on: boolean): WindowState;

@@ -19,6 +19,8 @@ export function applyWindowState(w: WindowState) {
   if (!state.init) return;
   const was = state.init.window;
   state.init.window = { ...w, message: undefined };
+  // Each placement remembers its compare view.
+  if (w.mode !== was.mode) state.mode = state.defaults.compareModes[w.mode];
   if (w.message) toast(w.message, { error: w.mode !== was.mode || w.mode === 'float' });
   changed();
 }

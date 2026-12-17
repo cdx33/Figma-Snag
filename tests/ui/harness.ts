@@ -22,6 +22,8 @@ export interface HarnessOptions {
   snags?: unknown[];
   /** Seed an iOS build screenshot for the frame. */
   withShot?: boolean;
+  /** The Login frame's size (design px); default 375×812. */
+  frameSize?: { w: number; h: number };
 }
 
 const PAGE = (cfg: object) => `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -55,7 +57,7 @@ export interface Harness {
 export async function openHarness(page: Page, opts: HarnessOptions = {}): Promise<Harness> {
   const seed = { ...(opts.seed ?? {}) };
   if (opts.snags) seed['snags:KEY'] = { v: 1, counter: opts.snags.length, snags: opts.snags };
-  const cfg = { withShot: opts.withShot ?? true, zoom: opts.zoom ?? 1, framePx: opts.framePx ?? { x: 120, y: 160 }, frame: { x: 100, y: 120 }, seed, select: opts.select ?? '1:4', canvasEdge: opts.canvasEdge ?? 'clip' };
+  const cfg = { withShot: opts.withShot ?? true, zoom: opts.zoom ?? 1, framePx: opts.framePx ?? { x: 120, y: 160 }, frame: { x: 100, y: 120 }, seed, select: opts.select ?? '1:4', canvasEdge: opts.canvasEdge ?? 'clip', frameSize: opts.frameSize ?? null };
   await page.route('http://figma.test/**', (r) => {
     const path = new URL(r.request().url()).pathname;
     if (path === '/') return r.fulfill({ contentType: 'text/html', body: PAGE(cfg) });
@@ -101,6 +103,19 @@ export function cellOptions(placement: Placement, width: number): HarnessOptions
       defaults: { v: 2, placementOnOpen: placement },
       'ui-sizes': placement === 'float' ? { float: { width, height: 640 } } : { dock: { width, height: 4000 } },
     },
+  };
+}
+
+export type ViewMode = 'side' | 'overlay' | 'diff';
+/**
+ * Snap in a compare view, sized so Side by side is exactly `width` px at `zoom`: the frame
+ * (phone aspect ratio, 375:812) is width / 2 / zoom design px wide.
+ */
+export function snapCompareOptions(mode: ViewMode, width: number, zoom: number): HarnessOptions {
+  const w = width / 2 / zoom;
+  return {
+    zoom, framePx: { x: 160, y: 120 }, frameSize: { w, h: (w * 812) / 375 },
+    seed: { defaults: { v: 2, placementOnOpen: 'snap', compareModes: { float: 'side', dock: 'side', snap: mode } } },
   };
 }
 

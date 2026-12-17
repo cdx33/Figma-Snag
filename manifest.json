@@ -1,0 +1,15 @@
+{
+  "name": "Figma Snag",
+  "id": "figma-snag-dev",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "enablePrivatePluginApi": true,
+  "permissions": ["currentuser"],
+  "networkAccess": {
+    "allowedDomains": ["https://api.figma.com"],
+    "reasoning": "Optional: posts a snag as a comment on the current file through the Figma REST API, using a personal access token the user saves in Settings. No other network requests are made."
+  }
+}

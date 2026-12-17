@@ -2,14 +2,16 @@ import { layoutFor } from '../shared/layout';
 import { renderActionBar } from './actionBar';
 import { acceptScreenshotFile, cancelPick, fitWidth, isPicking, nudge, renderCompare, syncCompareData, toggleMode, toggleStatusBar, zoomShot } from './compare';
 import { getToken } from './comments';
-import { ensureChildren, h, isTyping, sheetOpen } from './dom';
+import { ensureChildren, h, isTyping, sheetOpen, toast } from './dom';
 import { renderElementBar } from './elementBar';
 import { openSettings, renderHeader } from './header';
 import { loadDefaults } from './prefs';
 import { call, onMainEvent } from './rpc';
 import { renderSettings } from './settings';
 import { closeShortcuts, toggleShortcuts } from './shortcuts';
+import { applyWindowState, toggleDock, toggleSnap } from './placementUi';
 import { renderSidePanel } from './sidePanel';
+import { renderSnapView, stopTuning } from './snapView';
 import { openSnagForm } from './snagForm';
 import { reloadSnags, renderSnags } from './snags';
 import { changed, state, subscribe } from './state';
@@ -31,6 +33,15 @@ function render() {
     return;
   }
   document.body.classList.toggle('wide', state.wide);
+  const snap = state.init.window.mode === 'snap' && !!state.init.window.view;
+  document.body.classList.toggle('snap', snap);
+  if (snap) {
+    // Snap to screen: only the slim toolbar and the two panes.
+    ensureChildren(top, []);
+    ensureChildren(content, [renderSnapView(addSnag)]);
+    bar?.remove();
+    return;
+  }
   if (state.view === 'settings') {
     ensureChildren(colMain, [renderSettings()]);
     ensureChildren(content, [colMain]);
@@ -51,10 +62,13 @@ function render() {
 subscribe(render);
 
 // Responsive: ≥ 640 px puts the preview left and details right.
+let compactHeader = window.innerWidth < 400;
 new ResizeObserver(() => {
   const wide = layoutFor(window.innerWidth) === 'split';
-  if (wide !== state.wide) {
+  const compact = window.innerWidth < 400; // placement control collapses into a menu
+  if (wide !== state.wide || compact !== compactHeader) {
     state.wide = wide;
+    compactHeader = compact;
     changed();
   }
 }).observe(document.body);
@@ -69,6 +83,9 @@ onMainEvent((e) => {
     changed();
   } else if (e.type === 'frame-changed' && state.frame?.id === e.frameId) {
     syncCompareData(true);
+  } else if (e.type === 'placement') {
+    const { type: _t, ...w } = e;
+    applyWindowState(w);
   }
 });
 
@@ -76,6 +93,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (isPicking()) return cancelPick();
     if (closeShortcuts()) return;
+    if (stopTuning()) return;
     if (!sheetOpen() && state.view === 'settings') return openSettings(false);
     return;
   }
@@ -85,9 +103,21 @@ document.addEventListener('keydown', (e) => {
     toggleShortcuts(document.querySelector('.help-btn') as HTMLElement | undefined);
     return;
   }
+  // Window placement works from any view: S = Snap ↔ Float, Shift+D = Dock ↔ Float.
+  if (e.key === 'D' && e.shiftKey) {
+    e.preventDefault();
+    toggleDock();
+    return;
+  }
+  if (e.key.toLowerCase() === 's' && !e.shiftKey) {
+    e.preventDefault();
+    toggleSnap();
+    return;
+  }
   if (state.view !== 'main') return;
   const step = e.shiftKey ? 10 : 1;
-  const compareVisible = state.wide || state.tab === 'compare';
+  const snapMode = state.init?.window.mode === 'snap';
+  const compareVisible = state.wide || state.tab === 'compare' || snapMode;
   const keys: Record<string, () => void> = {
     n: () => state.element && addSnag(),
     d: () => toggleMode('diff'),
@@ -100,13 +130,13 @@ document.addEventListener('keydown', (e) => {
     '=': () => zoomShot(0.005),
     '-': () => zoomShot(-0.005),
     f: fitWidth,
-    s: toggleStatusBar,
+    b: toggleStatusBar,
   };
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const fn = keys[k];
   if (!fn) return;
   if (k !== 'n' && !compareVisible) return;
-  const needsShot = k.startsWith('Arrow') || ['+', '=', '-', 'f', 's'].includes(k);
+  const needsShot = k.startsWith('Arrow') || ['+', '=', '-', 'f', 'b'].includes(k);
   if (needsShot && !state.shot) return;
   e.preventDefault();
   fn();
@@ -149,10 +179,13 @@ async function boot() {
   state.wide = layoutFor(window.innerWidth) === 'split';
   render();
   state.init = await call('hello');
+  const openMessage = state.init.window.message;
+  state.init.window.message = undefined;
   const [token, snags, defaults] = await Promise.all([getToken(), call('listSnags'), loadDefaults()]);
   state.hasToken = !!token;
   state.snags = snags;
   state.defaults = defaults;
   changed();
+  if (openMessage) toast(openMessage, true);
 }
 boot();

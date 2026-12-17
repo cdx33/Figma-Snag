@@ -1,3 +1,4 @@
+import type { PlacementOnOpen } from '../shared/placement';
 import type { AfterSave, DefaultPlatform } from '../shared/settings';
 import type { Severity, StorageMode } from '../shared/types';
 import { syncCompareData } from './compare';
@@ -75,7 +76,16 @@ function renderDefaults() {
     formRow('After saving', segmented<AfterSave>([
       { value: 'stay', label: 'Stay on element', title: 'Keep the form open for another snag on the same element' },
       { value: 'close', label: 'Close form' },
-    ], d.afterSave, (a) => saveDefaults({ afterSave: a }), 'After saving')));
+    ], d.afterSave, (a) => saveDefaults({ afterSave: a }), 'After saving')),
+    formRow('Window placement on open', segmented<PlacementOnOpen>([
+      { value: 'float', label: 'Float' },
+      { value: 'dock', label: 'Dock right' },
+      { value: 'snap', label: 'Snap', title: 'Snap to screen (needs a selected screen; otherwise opens floating)' },
+      { value: 'last', label: 'Remember last' },
+    ], d.placementOnOpen, (p) => saveDefaults({ placementOnOpen: p }), 'Window placement on open')),
+    d.snapOffset.dx || d.snapOffset.dy ? h('div', { class: 'row small muted' },
+      `Snap fine-tune: x ${d.snapOffset.dx} · y ${d.snapOffset.dy} px`,
+      h('button', { class: 'ghost small', onclick: async () => { await saveDefaults({ snapOffset: { dx: 0, dy: 0 } }); await call('setSnapOffset', { dx: 0, dy: 0 }); toast('Snap fine-tune reset'); } }, 'Reset')) : null);
 }
 
 function renderComments() {

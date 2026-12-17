@@ -144,16 +144,31 @@ function placeBuild() {
   return { x: a.dx, y: a.dy, width: w, height: (s.height * w) / s.width };
 }
 
-function draw(canvas: HTMLCanvasElement, z: number, layers: 'design' | 'build' | 'overlay' | 'diff') {
+export type Layers = 'design' | 'build' | 'overlay' | 'diff';
+
+function draw(canvas: HTMLCanvasElement, z: number, layers: Layers) {
+  const f = state.frame!;
+  drawRegion(canvas, z, layers, { x: 0, y: 0, width: f.width * z, height: f.height * z });
+}
+
+/**
+ * Draws the frame at scale `z` into a canvas showing only `region` (px at scale z,
+ * relative to the frame's top-left). Snap mode draws just the visible part, so a tall
+ * frame at high zoom never needs a giant canvas.
+ */
+export function drawRegion(canvas: HTMLCanvasElement, z: number, layers: Layers, region: { x: number; y: number; width: number; height: number }) {
   const f = state.frame!;
   const dpr = window.devicePixelRatio || 1;
   const W = f.width * z, H = f.height * z;
-  canvas.style.width = `${W}px`;
-  canvas.style.height = `${H}px`;
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
+  canvas.style.width = `${region.width}px`;
+  canvas.style.height = `${region.height}px`;
+  canvas.width = Math.round(region.width * dpr);
+  canvas.height = Math.round(region.height * dpr);
   const ctx = canvas.getContext('2d')!;
   ctx.scale(dpr, dpr);
+  ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--bg2') || '#f5f5f5';
+  ctx.fillRect(0, 0, region.width, region.height);
+  ctx.translate(-region.x, -region.y);
   ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--bg') || '#fff';
   ctx.fillRect(0, 0, W, H);
   const sb = state.align.skipStatusBar ? STATUS_BAR[state.platform] : 0;
@@ -198,11 +213,12 @@ function draw(canvas: HTMLCanvasElement, z: number, layers: 'design' | 'build' |
   }
 }
 
-function pickAt(ev: MouseEvent, z: number) {
+/** `ox/oy`: the region's offset when the canvas shows only part of the frame (Snap). */
+export function pickAt(ev: MouseEvent, z: number, ox = 0, oy = 0) {
   if (!pickCallback) return;
   const s = state.shot, f = state.frame;
   if (!s || !f) return;
-  const designX = ev.offsetX / z, designY = ev.offsetY / z;
+  const designX = (ev.offsetX + ox) / z, designY = (ev.offsetY + oy) / z;
   const p = designToShot({ x: designX, y: designY, width: 0, height: 0 }, s.width, f.width, state.align);
   const px = Math.floor(p.x), py = Math.floor(p.y);
   if (px < 0 || py < 0 || px >= s.width || py >= s.height) {
@@ -266,7 +282,7 @@ const fileInput = h('input', {
   },
 });
 root.append(fileInput);
-const chooseFile = () => fileInput.click();
+export const chooseFile = () => fileInput.click();
 
 function dropzone(inline: boolean) {
   return h('div', { class: inline ? 'dropzone inline' : 'dropzone' },
@@ -368,9 +384,9 @@ function renderExtras() {
         h('button', { class: 'icon', title: 'Shrink screenshot (−)', 'aria-label': 'Shrink screenshot', onclick: () => zoomShot(-0.005) }, '−'),
         h('button', { class: 'icon', title: 'Enlarge screenshot (+)', 'aria-label': 'Enlarge screenshot', onclick: () => zoomShot(0.005) }, '+'),
         h('button', { title: 'Fit screenshot to the screen width (F)', onclick: fitWidth }, 'Fit width'),
-        h('label', { title: 'Hide the status bar area in both images (S)' },
+        h('label', { title: 'Hide the status bar area in both images (B)' },
           h('input', { type: 'checkbox', checked: a.skipStatusBar, onchange: toggleStatusBar }), 'Skip status bar')),
-      h('div', { class: 'muted small' }, 'Move: arrow keys (Shift = 10 px) · Scale: + / − · Fit: F')) : null,
+      h('div', { class: 'muted small' }, 'Move: arrow keys (Shift = 10 px) · Scale: + / − · Fit: F · Status bar: B')) : null,
     usage >= STORAGE_LIMIT * NEARLY_FULL ? h('div', { class: 'banner warn' },
       h('span', { class: 'grow' }, `Screenshot storage nearly full (${bytesLabel(usage)} of ${bytesLabel(STORAGE_LIMIT)}).`),
       h('button', { onclick: openShotManager }, 'Remove oldest')) : null);

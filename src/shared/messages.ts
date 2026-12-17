@@ -1,3 +1,4 @@
+import type { Offset, Placement, SnapView } from './placement';
 import type { Box, ElementSnapshot, NewSnag, Snag, SnagPatch, StorageMode } from './types';
 
 export interface FrameInfo {
@@ -26,9 +27,15 @@ export interface InitData {
 }
 
 export interface WindowState {
-  docked: boolean;
-  /** figma.ui.reposition is available, so Dock can move the window. */
+  mode: Placement;
+  /** Snap only: re-snap when the canvas view settles. */
+  follow: boolean;
+  /** figma.ui.reposition is available, so Dock/Snap can move the window. */
   canReposition: boolean;
+  /** Snap only: how to draw the panes. */
+  view?: SnapView;
+  /** Why the requested placement wasn't applied (or a heads-up), for a toast. */
+  message?: string;
 }
 
 export interface FrameImage {
@@ -41,7 +48,8 @@ export interface FrameImage {
 /** Pushed from the main thread. */
 export type MainEvent =
   | { type: 'selection'; frame: FrameInfo | null; element: ElementInfo | null; hint?: string }
-  | { type: 'frame-changed'; frameId: string };
+  | { type: 'frame-changed'; frameId: string }
+  | ({ type: 'placement' } & WindowState);
 
 /** Request/response calls from the UI. */
 export interface Rpc {
@@ -60,10 +68,13 @@ export interface Rpc {
   setStorageMode(mode: StorageMode, move: boolean): { moved: number };
   /** Resizes (clamped to 320×480) and remembers the size. */
   resize(width: number, height: number): void;
-  /** Resizes to ~380 × viewport height at the right edge (moves only if reposition exists). */
-  dock(): { repositioned: boolean };
-  /** Restores the size and position from before docking. */
-  float(): void;
+  /** Float · Dock right · Snap to screen. Returns the placement actually applied. */
+  setPlacement(mode: Placement): WindowState;
+  setFollow(on: boolean): WindowState;
+  /** Snap again to the selected screen (e.g. after moving the window). */
+  resnap(): WindowState;
+  /** Saves nothing: the UI stores the offset in defaults; this applies it and re-snaps. */
+  setSnapOffset(offset: Offset): WindowState;
   openExternal(url: string): void;
   notify(message: string, error?: boolean): void;
 }

@@ -1,0 +1,261 @@
+import { clampSize, DEFAULT_SIZE, dockRect, isInside, type Rect } from '../shared/layout';
+import type { WindowState } from '../shared/messages';
+import {
+  afterSnapFailure, besideRect, isPrecise, SNAP_MESSAGES, snapLayout, switchPlacement,
+  type Geometry, type Offset, type Placement, type PlacementState, type SnapView,
+} from '../shared/placement';
+import { findScreen } from '../shared/tree';
+
+const SIZE_KEY = 'ui-size';
+const POS_KEY = 'ui-pos';
+const PLACEMENT_KEY = 'ui-placement'; // PlacementState: mode + saved Float geometry
+
+type Pos = { x: number; y: number };
+type Post = (state: WindowState) => void;
+
+const canReposition = () => typeof figma.ui.reposition === 'function';
+const canReadPosition = () => typeof figma.ui.getPosition === 'function';
+
+function readPos(): { canvas: Pos; window: Pos } | undefined {
+  if (!canReadPosition()) return undefined;
+  try {
+    const p = figma.ui.getPosition();
+    return { canvas: p.canvasSpace, window: p.windowSpace };
+  } catch {
+    return undefined;
+  }
+}
+
+function moveTo(p: Pos): boolean {
+  if (!canReposition()) return false;
+  try {
+    figma.ui.reposition(p.x, p.y);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The selected layer's screen frame, in canvas units. */
+function selectedScreen(): (Rect & { id: string }) | null {
+  const node = figma.currentPage.selection[0];
+  if (!node) return null;
+  const screen = findScreen(node);
+  const b = screen && 'absoluteBoundingBox' in screen ? screen.absoluteBoundingBox : null;
+  return screen && b ? { id: screen.id, x: b.x, y: b.y, width: b.width, height: b.height } : null;
+}
+
+const viewportSig = () => {
+  const b = figma.viewport.bounds;
+  return `${b.x.toFixed(2)},${b.y.toFixed(2)},${b.width.toFixed(2)},${b.height.toFixed(2)},${figma.viewport.zoom.toFixed(4)}`;
+};
+
+/**
+ * Owns the plugin window: Float (normal, resizable), Dock right, Snap to screen.
+ * All positions are canvas-space (what reposition/getPosition use).
+ */
+export class WindowManager {
+  state: PlacementState = { mode: 'float' };
+  size = { ...DEFAULT_SIZE };
+  follow = true;
+  offset: Offset = { dx: 0, dy: 0 };
+  view?: SnapView;
+  private snappedFrame = '';
+  /** windowSpace position right after we placed the window; a change means the user moved it. */
+  private expectedWindow?: Pos;
+  private lastVp = '';
+  private vpChangedAt = 0;
+  private pending = false;
+  private lastSavedPos = '';
+  private timer: ReturnType<typeof setInterval> | undefined;
+
+  constructor(private post: Post) {}
+
+  windowState(message?: string): WindowState {
+    return { mode: this.state.mode, follow: this.follow, canReposition: canReposition(), view: this.state.mode === 'snap' ? this.view : undefined, message };
+  }
+
+  private geometry(): Geometry {
+    return { ...this.size, pos: readPos()?.canvas };
+  }
+
+  /** Reads saved size/position/placement; returns showUI options. */
+  async load(): Promise<{ width: number; height: number; position?: Pos }> {
+    const [size, pos, placement] = await Promise.all([
+      figma.clientStorage.getAsync(SIZE_KEY) as Promise<{ width: number; height: number } | undefined>,
+      figma.clientStorage.getAsync(POS_KEY) as Promise<Pos | undefined>,
+      figma.clientStorage.getAsync(PLACEMENT_KEY) as Promise<PlacementState | undefined>,
+    ]);
+    // The window always opens in Float geometry; open() applies Dock/Snap afterwards.
+    const f = placement?.mode !== 'float' && placement?.float ? placement.float : undefined;
+    this.size = clampSize(f?.width ?? size?.width ?? DEFAULT_SIZE.width, f?.height ?? size?.height ?? DEFAULT_SIZE.height);
+    const p = f?.pos ?? pos;
+    return { ...this.size, position: p && isInside(p, figma.viewport.bounds) ? p : undefined };
+  }
+
+  /** Applies the placement chosen for "on open"; Snap without a selection stays Float. */
+  open(mode: Placement): WindowState {
+    const r = mode === 'float' ? this.windowState() : this.setPlacement(mode);
+    this.startPolling();
+    return r;
+  }
+
+  private async persist() {
+    await figma.clientStorage.setAsync(PLACEMENT_KEY, this.state);
+  }
+
+  /** Float resize from the grip. */
+  resize(width: number, height: number) {
+    const s = clampSize(width, height);
+    figma.ui.resize(s.width, s.height);
+    this.size = s;
+    if (this.state.mode === 'float') figma.clientStorage.setAsync(SIZE_KEY, s);
+    else this.expectedWindow = readPos()?.window;
+  }
+
+  setPlacement(mode: Placement): WindowState {
+    if (mode === 'snap') return this.snap(true);
+    this.verifySeq++;
+    const { state, restore } = switchPlacement(this.state, mode, this.geometry());
+    this.state = state;
+    this.view = undefined;
+    let message: string | undefined;
+    if (mode === 'float') {
+      if (restore) this.applyGeometry(restore);
+    } else {
+      const r = dockRect(figma.viewport.bounds, figma.viewport.zoom);
+      figma.ui.resize(r.width, r.height);
+      this.size = { width: r.width, height: r.height };
+      if (!moveTo(r)) message = 'Resized to full height. This Figma version can’t move plugin windows — drag it to the right edge.';
+    }
+    this.persist();
+    return this.windowState(message);
+  }
+
+  private applyGeometry(g: Geometry) {
+    const s = clampSize(g.width, g.height);
+    figma.ui.resize(s.width, s.height);
+    this.size = s;
+    if (g.pos) moveTo(g.pos);
+    figma.clientStorage.setAsync(SIZE_KEY, s);
+  }
+
+  private fail(reason: keyof typeof SNAP_MESSAGES, frame?: Rect): WindowState {
+    const { state, restore } = afterSnapFailure(this.state, this.geometry());
+    this.state = state;
+    this.view = undefined;
+    if (restore) this.applyGeometry(restore);
+    if (frame && reason === 'imprecise') {
+      moveTo(besideRect(frame, figma.viewport.bounds, figma.viewport.zoom, this.size));
+    }
+    this.persist();
+    return this.windowState(SNAP_MESSAGES[reason]);
+  }
+
+  /** Snap the window over the selected screen. `entering` = switching into Snap now. */
+  snap(entering = false): WindowState {
+    const frame = selectedScreen() ?? (this.snappedFrame && !entering ? this.lastFrame() : null);
+    if (!frame) return entering || this.state.mode !== 'snap' ? this.fail('no-selection') : this.windowState(SNAP_MESSAGES['no-selection']);
+    if (!canReposition()) return this.fail('no-reposition');
+    const layout = snapLayout({ frame, viewport: figma.viewport.bounds, zoom: figma.viewport.zoom, offset: this.offset });
+    if (!layout.ok) {
+      if (this.state.mode === 'snap' && !entering) return this.windowState(SNAP_MESSAGES[layout.reason]); // keep the last snap while following
+      return this.fail(layout.reason);
+    }
+    if (this.state.mode !== 'snap') this.state = switchPlacement(this.state, 'snap', this.geometry()).state;
+    figma.ui.resize(layout.window.width, layout.window.height);
+    this.size = { width: layout.window.width, height: layout.window.height };
+    moveTo(layout.window);
+    this.view = layout.view;
+    this.snappedFrame = frame.id;
+    this.frameRect = frame;
+    this.expectedWindow = undefined; // set once the position is verified
+    this.lastVp = viewportSig();
+    this.pending = false;
+    // getPosition() may lag behind reposition(), so check a moment later. If the window
+    // didn't land where asked (e.g. Figma kept it inside the app window), fall back.
+    const seq = ++this.verifySeq;
+    setTimeout(() => this.verify(seq, layout.window, frame), 150);
+    this.persist();
+    return this.windowState();
+  }
+
+  private verifySeq = 0;
+  private verify(seq: number, requested: Rect, frame: Rect) {
+    if (seq !== this.verifySeq || this.state.mode !== 'snap') return;
+    const actual = readPos();
+    if (!actual) return; // can't read positions: trust reposition
+    if (!isPrecise(requested, actual.canvas, figma.viewport.zoom)) {
+      this.post(this.fail('imprecise', frame));
+      return;
+    }
+    this.expectedWindow = actual.window;
+  }
+
+  private frameRect?: Rect & { id: string };
+  private lastFrame() {
+    return this.frameRect ?? null;
+  }
+
+  setFollow(on: boolean): WindowState {
+    this.follow = on;
+    if (on && this.state.mode === 'snap') return this.snap();
+    return this.windowState();
+  }
+
+  setOffset(o: Offset): WindowState {
+    this.offset = { dx: o.dx, dy: o.dy };
+    return this.state.mode === 'snap' ? this.snap() : this.windowState();
+  }
+
+  /** Selection changed: follow the newly selected screen. */
+  onSelection() {
+    if (this.state.mode !== 'snap' || !this.follow) return;
+    const f = selectedScreen();
+    if (f && f.id !== this.snappedFrame) this.post(this.snap());
+  }
+
+  /**
+   * One timer for everything there is no event for:
+   * - Float: remember the position after the user drags the window.
+   * - Snap + Follow: re-snap once the canvas view has been still for ≥ 300 ms
+   *   (checked every 250 ms); stop following if the user drags the window.
+   */
+  private startPolling() {
+    if (this.timer || !canReadPosition()) return;
+    this.timer = setInterval(() => this.tick(), 250);
+  }
+
+  private tick() {
+    const pos = readPos();
+    if (this.state.mode === 'float') {
+      if (!pos) return;
+      const sig = `${Math.round(pos.canvas.x)},${Math.round(pos.canvas.y)}`;
+      if (sig !== this.lastSavedPos) {
+        this.lastSavedPos = sig;
+        figma.clientStorage.setAsync(POS_KEY, pos.canvas);
+      }
+      return;
+    }
+    if (this.state.mode !== 'snap' || !this.follow) return;
+    const vp = viewportSig();
+    const now = Date.now();
+    if (vp !== this.lastVp) {
+      this.lastVp = vp;
+      this.vpChangedAt = now;
+      this.pending = true;
+      return;
+    }
+    // The view is still. Panning/zooming doesn't change windowSpace, so a change there is a manual move.
+    if (pos && this.expectedWindow && (Math.abs(pos.window.x - this.expectedWindow.x) > 2 || Math.abs(pos.window.y - this.expectedWindow.y) > 2)) {
+      this.follow = false;
+      this.pending = false;
+      this.post(this.windowState('Follow paused — you moved the window. Turn Follow on or Re-snap to align again.'));
+      return;
+    }
+    if (this.pending && now - this.vpChangedAt >= 300) {
+      this.pending = false;
+      this.post(this.snap());
+    }
+  }
+}

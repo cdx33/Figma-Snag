@@ -221,3 +221,31 @@ body.wide .sheet { max-width: 560px; margin: 0 auto; }
 .grip { position: fixed; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; z-index: 30; opacity: .7;
   background: linear-gradient(135deg, transparent 45%, var(--fg3) 45%, var(--fg3) 52%, transparent 52%, transparent 64%, var(--fg3) 64%, var(--fg3) 71%, transparent 71%, transparent 83%, var(--fg3) 83%, var(--fg3) 90%, transparent 90%); }
 .grip:hover, .grip.active { opacity: 1; background-color: var(--bg2); border-top-left-radius: 4px; }
+
+/* ---------- window placement ---------- */
+.seg.icons button { padding: 2px 7px; font-size: 13px; line-height: 18px; }
+.placement { margin-left: 6px; }
+.placement .caret { font-size: 8px; color: var(--fg3); margin-left: 1px; }
+.placement .menu { left: 0; right: auto; top: 28px; min-width: 190px; }
+.menu-item.on { font-weight: 600; }
+.menu-icon { width: 16px; text-align: center; }
+
+/* ---------- snap to screen ---------- */
+body.snap .grip { display: none; }
+body.snap .toast { bottom: 8px; }
+.snapview { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.snap-toolbar { flex: none; height: 32px; display: flex; align-items: center; gap: 4px; padding: 0 4px; border-bottom: 1px solid var(--line); overflow: hidden; white-space: nowrap; box-sizing: border-box; }
+.snap-toolbar .placement { margin-left: 0; }
+.snap-toolbar .seg button { padding: 1px 6px; }
+.snap-follow { gap: 4px; color: var(--fg2); }
+.snap-add { padding: 2px 8px; }
+.snap-panes { flex: none; display: flex; overflow: hidden; }
+.snap-pane { flex: none; height: 100%; overflow: hidden; position: relative; background: var(--bg2); }
+.snap-pane canvas { display: block; }
+.snap-pane.build { box-shadow: inset 1px 0 0 var(--line); }
+.snap-pane.drag { outline: 2px dashed var(--brand); outline-offset: -4px; }
+.snap-pane.pick canvas { cursor: crosshair; }
+.snap-drop { height: 100%; border-radius: 0; border-width: 0 0 0 1px; }
+.snap-note { padding: 8px; color: var(--fg2); }
+.tune-pop { position: absolute; top: 36px; left: 4px; right: auto; bottom: auto; width: 260px; }
+@media (max-width: 300px) { .snap-follow .label { display: none; } }

@@ -15,10 +15,25 @@ describe('settings defaults', () => {
 
   it('keeps valid values and drops garbage', () => {
     const d = normalizeDefaults({ postComments: true, platform: 'android', severity: 'Broken', attachExpected: true, afterSave: 'stay', lastPlatform: 'ios' });
-    expect(d).toEqual({ v: 2, postComments: true, platform: 'android', severity: 'P1', attachExpected: true, afterSave: 'stay', lastPlatform: 'ios' });
+    expect(d).toEqual({ ...DEFAULT_DEFAULTS, postComments: true, platform: 'android', severity: 'P1', attachExpected: true, afterSave: 'stay', lastPlatform: 'ios' });
     const bad = normalizeDefaults({ postComments: 'yes', platform: 'web', severity: 42, attachExpected: 1, afterSave: 'later', lastPlatform: 'web' });
     expect(bad).toEqual({ ...DEFAULT_DEFAULTS, severity: 'P2' });
     expect(normalizeDefaults('nonsense')).toEqual(DEFAULT_DEFAULTS);
+  });
+
+  it('validates window placement defaults and migrates v2’s Dock state', () => {
+    expect(DEFAULT_DEFAULTS).toMatchObject({ placementOnOpen: 'last', lastPlacement: 'float', snapOffset: { dx: 0, dy: 0 } });
+    expect(normalizeDefaults({ placementOnOpen: 'snap', lastPlacement: 'dock', snapOffset: { dx: 2, dy: -3.4 } }))
+      .toMatchObject({ placementOnOpen: 'snap', lastPlacement: 'dock', snapOffset: { dx: 2, dy: -3 } });
+    expect(normalizeDefaults({ placementOnOpen: 'sideways', lastPlacement: 'top', snapOffset: { dx: 'a', dy: 1 } }))
+      .toMatchObject({ placementOnOpen: 'last', lastPlacement: 'float', snapOffset: { dx: 0, dy: 0 } });
+    expect(normalizeDefaults({ snapOffset: { dx: 500, dy: -500 } }).snapOffset).toEqual({ dx: 60, dy: -60 });
+    expect(normalizeDefaults({ postComments: true }, { docked: true }).lastPlacement).toBe('dock');
+    expect(normalizeDefaults({ lastPlacement: 'snap' }, { docked: true }).lastPlacement).toBe('snap');
+    // the default object is never shared/mutated
+    const a = normalizeDefaults(undefined);
+    a.snapOffset.dx = 9;
+    expect(DEFAULT_DEFAULTS.snapOffset.dx).toBe(0);
   });
 
   it('presets the form from defaults', () => {

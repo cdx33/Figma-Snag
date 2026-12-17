@@ -1,3 +1,4 @@
+import { PLACEMENTS, type Offset, type Placement, type PlacementOnOpen } from './placement';
 import { normalizeSeverity } from './severity';
 import type { Platform, Severity, SnagPlatform } from './types';
 
@@ -17,6 +18,12 @@ export interface Defaults {
   afterSave: AfterSave;
   /** Last platform used in the form; used when platform is 'last'. */
   lastPlatform?: SnagPlatform;
+  /** Window placement when the plugin opens. */
+  placementOnOpen: PlacementOnOpen;
+  /** The placement chosen last (used when placementOnOpen is 'last'). */
+  lastPlacement: Placement;
+  /** One-time Snap fine-tune for this machine's plugin-window chrome, in px. */
+  snapOffset: Offset;
 }
 
 export const DEFAULTS_KEY = 'defaults';
@@ -30,6 +37,9 @@ export const DEFAULT_DEFAULTS: Defaults = {
   severity: 'P2',
   attachExpected: false,
   afterSave: 'close',
+  placementOnOpen: 'last',
+  lastPlacement: 'float',
+  snapOffset: { dx: 0, dy: 0 },
 };
 
 const PLATFORMS: readonly DefaultPlatform[] = ['ios', 'android', 'both', 'last'];
@@ -39,10 +49,10 @@ const isSnagPlatform = (p: unknown): p is SnagPlatform => p === 'ios' || p === '
  * Fills gaps and drops bad values. When no defaults were saved yet, v1's remembered
  * comment checkbox (`post-comment: true`) turns "Post every snag" on.
  */
-export function normalizeDefaults(raw: unknown, legacy: { postComment?: unknown } = {}): Defaults {
+export function normalizeDefaults(raw: unknown, legacy: { postComment?: unknown; docked?: unknown } = {}): Defaults {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const hasSaved = raw !== undefined && raw !== null && typeof raw === 'object';
-  const out: Defaults = { ...DEFAULT_DEFAULTS };
+  const out: Defaults = { ...DEFAULT_DEFAULTS, snapOffset: { ...DEFAULT_DEFAULTS.snapOffset } };
   if (typeof r.postComments === 'boolean') out.postComments = r.postComments;
   else if (!hasSaved && legacy.postComment === true) out.postComments = true;
   if (PLATFORMS.includes(r.platform as DefaultPlatform)) out.platform = r.platform as DefaultPlatform;
@@ -50,6 +60,14 @@ export function normalizeDefaults(raw: unknown, legacy: { postComment?: unknown 
   if (typeof r.attachExpected === 'boolean') out.attachExpected = r.attachExpected;
   if (r.afterSave === 'stay' || r.afterSave === 'close') out.afterSave = r.afterSave;
   if (isSnagPlatform(r.lastPlatform)) out.lastPlatform = r.lastPlatform;
+  if (r.placementOnOpen === 'last' || PLACEMENTS.includes(r.placementOnOpen as Placement)) out.placementOnOpen = r.placementOnOpen as PlacementOnOpen;
+  if (PLACEMENTS.includes(r.lastPlacement as Placement)) out.lastPlacement = r.lastPlacement as Placement;
+  else if (legacy.docked === true) out.lastPlacement = 'dock'; // v2's Dock button state
+  const o = r.snapOffset as Partial<Offset> | undefined;
+  if (o && Number.isFinite(o.dx) && Number.isFinite(o.dy)) {
+    const c = (n: number) => Math.max(-60, Math.min(60, Math.round(n)));
+    out.snapOffset = { dx: c(o.dx!), dy: c(o.dy!) };
+  }
   return out;
 }
 

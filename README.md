@@ -57,9 +57,34 @@ Stored data still uses `P1/P2/P3`, so snags from v1 work as they are.
 - Default severity
 - Attach expected spec automatically (on/off)
 - After saving: *Stay on element* (the sheet stays open, cleared, for the next snag on the same element) or *Close form*
+- Window placement on open: Float / Dock right / Snap to screen / Remember last
 - Storage: where snags live, and the screenshot storage meter with "Remove oldest"
 
-**Window.** Drag the grip in the bottom-right corner to resize (minimum 320×480). The size and position are remembered. **Dock** (⇥) makes the window about 380 px wide and as tall as the canvas, at its right edge. **Float** (⇤) restores the previous size and position. If your Figma version can't move plugin windows, Dock only resizes and tells you to drag the window into place.
+### Window placement
+
+The header has one placement control next to the tabs: icons with tooltips, or a single button with a small menu below 400 px wide. Your last choice is remembered. Settings → Defaults → **Window placement on open** can be Float, Dock right, Snap to screen or Remember last (the default; the first run opens in Float).
+
+- **Float** ▭ (default): a normal window. Drag the grip in the bottom-right corner to resize (minimum 320×480). The size and position are remembered.
+- **Dock right** ⇥ (Shift+D): about 380 px wide and as tall as the canvas, at its right edge. Going back to Float restores the previous size and position.
+- **Snap to screen** ⧉ (S): the window lies over the selected screen. The design pane covers the frame exactly, at the canvas zoom. The build screenshot pane sits directly to its right at the same scale, and a slim toolbar runs along the top: placement, **Follow**, Re-snap ↻, Fine-tune ◎, iOS/Android and **+ Snag**.
+  - Frames bigger than the visible canvas are clamped to it. They keep the same scale, and the hidden part scrolls (mouse wheel scrolls both panes together). Near the right edge, the design pane gets narrower so the build pane keeps at least 160 px.
+  - **Follow** (Snap only): the plugin checks the canvas view every 250 ms. Once you stop panning or zooming for about 300 ms, it snaps again; selecting another screen re-snaps too. If you drag the window yourself, Follow turns off ("Follow paused"). Re-snap ↻ or turning Follow on lines it up again.
+  - When Snap can't be applied, the window stays in Float and tells you why:
+    - "Select a screen first."
+    - "Zoom in to snap" (the frame is under 120 px wide on screen).
+    - "Scroll the screen into view."
+    - "This Figma version can't move plugin windows".
+    - "Couldn't align exactly — opened beside the screen" (the window didn't land where asked, checked with `figma.ui.getPosition()`).
+
+**How Snap lines up (offsets).** Every position is computed in canvas units, which is what `figma.ui.reposition()` and `figma.ui.getPosition().canvasSpace` use. Converting with `figma.viewport.bounds` and `zoom` that way means Figma's toolbar and side panels don't matter. Only the plugin window's own chrome sits between the window's position and the iframe, and plugin code can't measure it, so it uses documented defaults (in `src/shared/placement.ts`):
+
+| Offset | Default | Meaning |
+| --- | --- | --- |
+| Title bar | 40 px | Figma's plugin-window header above the iframe (UI3) |
+| Border | 1 px | Window border on each side |
+| Toolbar | 32 px | Figma Snag's own Snap toolbar above the panes |
+
+The window goes at `frame − (border, titleBar + toolbar) / zoom`. If the design pane is a few pixels off on your machine (another Figma version or OS scaling), open **Fine-tune ◎** in Snap and nudge it with the arrow keys (Shift = 5 px) until the edges line up. The correction is saved for this computer, and you can reset it in Settings.
 
 ### Keyboard
 
@@ -74,7 +99,9 @@ Stored data still uses `P1/P2/P3`, so snags from v1 work as they are.
 | ← ↑ → ↓ | Move screenshot 1 px (Shift: 10 px) |
 | + / − | Scale screenshot |
 | F | Fit width |
-| S | Skip status bar (iOS 47 pt, Android 24 dp) |
+| B | Skip status bar (iOS 47 pt, Android 24 dp) |
+| S | Snap to screen (again: Float) |
+| Shift+D | Dock right (again: Float) |
 | ? | Show the shortcut list |
 
 **Screenshots** are scaled down to 2× the frame width and stored as WebP (or JPEG if WebP isn't available) in plugin storage on this computer. They are never stored in the file. Figma gives each plugin about 5 MB, which is enough for roughly 20 screens.
@@ -116,7 +143,8 @@ manifest.json         plugin manifest (copied to dist/)
 build.mjs             esbuild: code.js + a single inlined ui.html
 src/shared/           pure logic, unit-tested: spec, colour/ΔE, ids, storage (+ migration), severity, settings defaults,
                       Figma REST calls (comments, token test), export, geometry, layout
-src/code/main.ts      plugin main thread: selection, frame export, storage, navigation, window size/dock
+src/code/main.ts      plugin main thread: selection, frame export, storage, navigation
+src/code/placement.ts window manager: Float / Dock right / Snap to screen, Follow
 src/ui/               plugin UI (plain TypeScript, no framework; JSZip for the export)
 tests/                vitest unit tests
 ```

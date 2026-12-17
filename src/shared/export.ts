@@ -1,6 +1,5 @@
-import { measuredText } from './comment';
+import { snagDetails } from './comment';
 import { severityLabel } from './severity';
-import { specLine } from './spec';
 import { PLATFORM_LABEL, type Snag } from './types';
 
 export const EXPORT_SCHEMA = 'figma-snag-export@1';
@@ -81,13 +80,21 @@ export function buildSnagsMarkdown(snags: readonly Snag[], ctx: ExportContext): 
     for (const s of g.snags) {
       out.push(`### ${s.id} · ${severityLabel(s.severity)} · ${PLATFORM_LABEL[s.platform]} · ${s.status}`, '');
       out.push(s.text, '');
+      const d = snagDetails(s, 'full');
       const link = figmaNodeLink(ctx.fileKey, s.element.nodeId);
-      out.push(`- Element: ${s.element.path} (${s.element.type}), node \`${s.element.nodeId}\``);
+      out.push(`- ${d.severityLine}`);
+      out.push(`- Element: ${d.elementLine} · ${s.element.type} · node \`${s.element.nodeId}\``);
+      out.push(`- Path: ${s.element.path}`);
       if (link) out.push(`- Figma: ${link}`);
-      out.push(`- Design spec: ${specLine(s.element.spec)}`);
-      if (s.expected) out.push(`- Expected: ${s.expected}`);
-      if (s.measured) out.push(`- Measured: ${measuredText(s.measured)}`);
-      out.push(`- Platform: ${PLATFORM_LABEL[s.platform]}`);
+      if (d.specLines.length) {
+        // Design values unless the reviewer attached them as the expected result.
+        if (d.specLines.length === 1 && d.specLines[0].startsWith('Expected: ')) out.push(`- ${d.specLines[0]}`);
+        else {
+          out.push(d.specHeader ? '- Design (from Figma, not confirmed as the target):' : '- Expected:');
+          for (const l of d.specLines) out.push(`  - ${l}`);
+        }
+      }
+      if (d.measuredLine) out.push(`- ${d.measuredLine}`);
       out.push(`- Status: ${s.status}`);
       out.push(`- Reported by ${s.author || 'unknown'} on ${s.createdAt}`);
       if (ctx.imageIds?.has(s.id)) out.push(`- Image: images/${s.id}.png`);
@@ -105,7 +112,7 @@ Design QA findings ("snags") recorded against the Figma file "${ctx.fileName}"${
 
 ## Files
 
-- \`snags.md\` — the snags in readable form, grouped by screen.
+- \`snags.md\` — the snags in readable form, grouped by screen. Each snag has the reviewer's text, then short labelled lines: severity and platform, the element (name and spec kind), its layer path, the spec lines for its type (Font / Colour / Size for text; Size / Colour / Stroke for icons; Size / Background / Radius / Padding / Gap for containers; Size / Radius for images) under "Expected" when the reviewer attached them, otherwise under "Design" (the Figma values, not a confirmed target), and "App shows" for a colour measured on the build. Figma comments use the same lines and end with the \`SNAG-n\` id.
 - \`data.json\` — the same data, machine-readable. Schema id: \`${EXPORT_SCHEMA}\`.${hasImages ? `
 - \`images/SNAG-n.png\` — the design around the element (left) beside the same region of the build screenshot (right) when one exists. The element is outlined.` : ''}
 

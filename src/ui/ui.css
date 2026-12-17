@@ -285,3 +285,7 @@ body.resizing, body.resizing * { cursor: var(--resize-cursor) !important; }
 .snap-side > :last-child { flex: 1; min-height: 0; overflow: auto; }
 .snap-side > .elbar { flex: none; border-bottom: 1px solid var(--line); }
 @media (max-width: 300px) { .snap-follow .label { display: none; } }
+.comment-preview { margin: 4px 0 2px; padding: 6px 8px; background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; font: inherit; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; user-select: text; }
+.align-hud { position: fixed; z-index: 55; pointer-events: none; padding: 2px 7px; border-radius: 4px; background: rgba(0,0,0,.72); color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.align-hud[hidden] { display: none; }
+.snap-pane.design, .viewer { touch-action: none; }

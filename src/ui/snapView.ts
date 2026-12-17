@@ -1,6 +1,7 @@
 import { SIDE_W, type SnapView } from '../shared/placement';
 import { PLATFORM_LABEL } from '../shared/types';
-import { acceptScreenshotFile, alignControls, alignReadout, chooseFile, drawRegion, effectiveMode, isPicking, pickAt } from './compare';
+import { attachAlignDrag, extrasFor } from './alignDrag';
+import { acceptScreenshotFile, alignControls, alignReadout, chooseFile, dragTarget, drawRegion, effectiveMode, isPicking, pickAt } from './compare';
 import { clear, ensureChildren, h, MOD } from './dom';
 import { saveDefaults } from './prefs';
 import { openPopover, type Popover } from './layer';
@@ -46,6 +47,10 @@ panes.addEventListener('wheel', (e) => {
   drawPanes(v);
 }, { passive: false });
 
+/** What the single (Overlay / Difference) pane shows, for dragging the build screenshot. */
+let singleView: { z: number; region: { x: number; y: number; width: number; height: number } } | null = null;
+attachAlignDrag(designPane, () => singleView && singlePane() ? dragTarget(designPane.querySelector('canvas'), singleView.z, singleView.region) : null);
+
 let dragDepth = 0;
 // Overlay / Difference have no build pane: dropping on the design pane works too.
 designPane.addEventListener('dragover', (e) => e.preventDefault());
@@ -90,7 +95,9 @@ function drawPanes(v: SnapView) {
     // Build over design at the same scale and position (alignment, scale, status bar included).
     const mode = effectiveMode() as 'overlay' | 'diff';
     const d = h('canvas', { title: isPicking() ? 'Click to pick a colour' : mode === 'overlay' ? 'Build over design' : 'Difference (black = identical)' });
-    drawRegion(d, v.scale, state.shot ? mode : 'design', { x: dx, y: s.y, width: v.designW, height: v.paneH });
+    const region = { x: dx, y: s.y, width: v.designW, height: v.paneH };
+    singleView = { z: v.scale, region };
+    drawRegion(d, v.scale, state.shot ? mode : 'design', region, extrasFor(designPane));
     d.addEventListener('click', (ev) => pickAt(ev, v.scale, dx, s.y));
     clear(designPane, d);
     designPane.classList.toggle('pick', isPicking());

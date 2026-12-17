@@ -1,11 +1,14 @@
 import { medianColor, rgbToHex } from '../shared/color';
 import { bytesLabel, num } from '../shared/format';
+import { buildRect } from '../shared/alignDrag';
 import { designToShot, STATUS_BAR } from '../shared/geometry';
 import { PLATFORM_LABEL, type Platform } from '../shared/types';
+import { fitWidth, resetAlign, toggleStatusBar, zoomShot } from './align';
+import { type AlignTarget, attachAlignDrag, type DrawExtras, extrasFor } from './alignDrag';
 import { clear, disclosure, h, MOD, openSheet, segmented, toast } from './dom';
 import { saveDefaults } from './prefs';
 import { call } from './rpc';
-import { loadAlign, loadShot, NEARLY_FULL, prepareScreenshot, removeShot, saveAlignSoon, saveShot, shotKey, STORAGE_LIMIT, StorageFullError, usedBytes } from './screenshots';
+import { loadAlign, loadShot, NEARLY_FULL, prepareScreenshot, removeShot, saveShot, shotKey, STORAGE_LIMIT, StorageFullError, usedBytes } from './screenshots';
 import { shotListView } from './shotList';
 import { changed, state, type ViewMode } from './state';
 
@@ -100,29 +103,7 @@ export function openShotManager() {
 
 // ---------- alignment ----------
 
-export function nudge(dx: number, dy: number) {
-  state.align.dx += dx;
-  state.align.dy += dy;
-  alignChanged();
-}
-export function zoomShot(delta: number) {
-  state.align.scale = Math.max(0.2, Math.min(5, Math.round((state.align.scale + delta) * 1000) / 1000));
-  alignChanged();
-}
-export function fitWidth() {
-  state.align.scale = 1;
-  state.align.dx = 0;
-  alignChanged();
-}
-export function toggleStatusBar() {
-  state.align.skipStatusBar = !state.align.skipStatusBar;
-  alignChanged();
-}
-function alignChanged() {
-  const f = state.frame, init = state.init;
-  if (f && init) saveAlignSoon(init.storageKey, f.id, state.platform, state.align);
-  changed();
-}
+export { fitWidth, nudge, resetAlign, toggleStatusBar, undoAlign, zoomShot } from './align';
 export const NEED_SHOT = 'Add a screenshot first';
 /**
  * Overlay / Difference need a build screenshot. While it's loading — or not looked up yet
@@ -195,9 +176,11 @@ export function alignControls(): HTMLElement[] {
       h('button', { class: 'icon', title: 'Shrink screenshot (−)', 'aria-label': 'Shrink screenshot', onclick: () => zoomShot(-0.005) }, '−'),
       h('button', { class: 'icon', title: 'Enlarge screenshot (+)', 'aria-label': 'Enlarge screenshot', onclick: () => zoomShot(0.005) }, '+'),
       h('button', { title: 'Fit screenshot to the screen width (F)', onclick: fitWidth }, 'Fit width'),
+      h('button', { title: 'No offset, frame width (or double-click the screenshot)', onclick: resetAlign }, 'Reset'),
       h('label', { title: 'Hide the status bar area in both images (B)' },
         h('input', { type: 'checkbox', checked: a.skipStatusBar, onchange: toggleStatusBar }), 'Skip status bar')),
-    h('div', { class: 'muted small' }, 'Move: arrow keys (Shift = 10 px) · Scale: + / − · Fit: F · Status bar: B'),
+    h('div', { class: 'muted small' }, `In Overlay / Difference: drag to move (Shift = straight, ${MOD} = no snapping) · corners or ${MOD}+scroll to scale (Alt = from the centre) · double-click to reset · ${MOD}Z to undo.`),
+    h('div', { class: 'muted small' }, 'Keys: arrows move (Shift = 10 px) · + / − scale · F fit · B status bar'),
   ];
 }
 export function setPlatform(p: Platform) {
@@ -209,16 +192,14 @@ export function setPlatform(p: Platform) {
 // ---------- drawing ----------
 
 function placeBuild() {
-  const f = state.frame!, s = state.shot!, a = state.align;
-  const w = f.width * a.scale;
-  return { x: a.dx, y: a.dy, width: w, height: (s.height * w) / s.width };
+  return buildRect(state.align, state.frame!.width, state.shot!);
 }
 
 export type Layers = 'design' | 'build' | 'overlay' | 'diff';
 
-function draw(canvas: HTMLCanvasElement, z: number, layers: Layers) {
+function draw(canvas: HTMLCanvasElement, z: number, layers: Layers, extras: DrawExtras = {}) {
   const f = state.frame!;
-  drawRegion(canvas, z, layers, { x: 0, y: 0, width: f.width * z, height: f.height * z });
+  drawRegion(canvas, z, layers, { x: 0, y: 0, width: f.width * z, height: f.height * z }, extras);
 }
 
 /**
@@ -226,7 +207,7 @@ function draw(canvas: HTMLCanvasElement, z: number, layers: Layers) {
  * relative to the frame's top-left). Snap mode draws just the visible part, so a tall
  * frame at high zoom never needs a giant canvas.
  */
-export function drawRegion(canvas: HTMLCanvasElement, z: number, layers: Layers, region: { x: number; y: number; width: number; height: number }) {
+export function drawRegion(canvas: HTMLCanvasElement, z: number, layers: Layers, region: { x: number; y: number; width: number; height: number }, extras: DrawExtras = {}) {
   const f = state.frame!;
   const dpr = window.devicePixelRatio || 1;
   const W = f.width * z, H = f.height * z;
@@ -281,6 +262,50 @@ export function drawRegion(canvas: HTMLCanvasElement, z: number, layers: Layers,
     ctx.lineWidth = 1.5;
     ctx.strokeRect(e.box.x * z - 0.75, e.box.y * z - 0.75, e.box.width * z + 1.5, e.box.height * z + 1.5);
   }
+  if (state.shot && (layers === 'overlay' || layers === 'diff')) drawAlignExtras(ctx, z, extras, W, H);
+}
+
+/** Drag affordances: a dashed outline with corner handles, and snapped-edge guides. */
+function drawAlignExtras(ctx: CanvasRenderingContext2D, z: number, extras: DrawExtras, W: number, H: number) {
+  if (extras.guides) {
+    ctx.save();
+    ctx.strokeStyle = '#ff2fd0';
+    ctx.lineWidth = 1;
+    for (const x of extras.guides.x) { ctx.beginPath(); ctx.moveTo(x * z + 0.5, 0); ctx.lineTo(x * z + 0.5, H); ctx.stroke(); }
+    for (const y of extras.guides.y) { ctx.beginPath(); ctx.moveTo(0, y * z + 0.5); ctx.lineTo(W, y * z + 0.5); ctx.stroke(); }
+    ctx.restore();
+  }
+  if (!extras.handles) return;
+  // Neutral two-tone outline: readable on any screenshot, never mistaken for the pink selection.
+  const r = placeBuild();
+  const x = r.x * z, y = r.y * z, w = r.width * z, hh = r.height * z;
+  ctx.save();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(0,0,0,.55)';
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, hh - 1);
+  ctx.strokeStyle = 'rgba(255,255,255,.9)';
+  ctx.setLineDash([4, 4]);
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, hh - 1);
+  ctx.setLineDash([]);
+  const s = 7;
+  for (const [cx, cy] of [[x, y], [x + w, y], [x, y + hh], [x + w, y + hh]]) {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(cx - s / 2, cy - s / 2, s, s);
+    ctx.strokeStyle = 'rgba(0,0,0,.7)';
+    ctx.strokeRect(cx - s / 2 + 0.5, cy - s / 2 + 0.5, s - 1, s - 1);
+  }
+  ctx.restore();
+}
+
+/** The Overlay / Difference canvas a drag acts on; null when dragging isn't available. */
+export function dragTarget(canvas: HTMLCanvasElement | null, z: number, region: { x: number; y: number; width: number; height: number }): AlignTarget | null {
+  const mode = effectiveMode();
+  const f = state.frame, s = state.shot;
+  if (!canvas || !canvas.isConnected || !f || !s || mode === 'side' || isPicking()) return null;
+  return {
+    canvas, z, ox: region.x, oy: region.y, frame: f, shot: s,
+    draw: (extras) => drawRegion(canvas, z, mode, region, extras),
+  };
 }
 
 /** `ox/oy`: the region's offset when the canvas shows only part of the frame (Snap). */
@@ -333,6 +358,13 @@ viewer.addEventListener('drop', (e) => {
   const file = e.dataTransfer?.files?.[0];
   if (file) acceptScreenshotFile(file);
 });
+/** Scale of the Overlay / Difference canvas in the viewer (set on each draw). */
+let viewerZ = 1;
+attachAlignDrag(viewer, () => {
+  const f = state.frame;
+  if (!f) return null;
+  return dragTarget(viewer.querySelector('canvas'), viewerZ, { x: 0, y: 0, width: f.width * viewerZ, height: f.height * viewerZ });
+});
 let lastViewerSize = '';
 new ResizeObserver(() => {
   const sig = `${viewer.clientWidth}`;
@@ -384,7 +416,8 @@ function drawViewer() {
     } else cols.append(dropzone(true));
   } else {
     const c = h('canvas', { title: pickCallback ? 'Click to pick a colour' : '' });
-    draw(c, z, state.shot ? (mode as 'overlay' | 'diff') : 'design');
+    viewerZ = z;
+    draw(c, z, state.shot ? (mode as 'overlay' | 'diff') : 'design', extrasFor(viewer));
     c.addEventListener('click', (ev) => pickAt(ev, z));
     cols.append(c);
     if (!state.shot) cols.append(dropzone(false));

@@ -1,5 +1,5 @@
 import { layoutFor, regionsFor } from '../shared/layout';
-import { acceptScreenshotFile, cancelPick, effectiveMode, fitWidth, isPicking, nudge, renderCompare, syncCompareData, toggleMode, toggleStatusBar, zoomShot } from './compare';
+import { acceptScreenshotFile, cancelPick, effectiveMode, fitWidth, isPicking, nudge, renderCompare, syncCompareData, toggleMode, toggleStatusBar, undoAlign, zoomShot } from './compare';
 import { getToken } from './comments';
 import { ensureChildren, h, isTyping, sheetOpen, toast } from './dom';
 import { renderElementBar } from './elementBar';
@@ -120,6 +120,14 @@ document.addEventListener('keydown', (e) => {
     if (closeShortcuts()) return;
     if (stopTuning()) return;
     if (!sheetOpen() && state.view === 'settings') return openSettings(false);
+    return;
+  }
+  // ⌘Z / Ctrl+Z: undo the last alignment change (text fields keep their own undo).
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+    if (isTyping(e)) return;
+    e.preventDefault();
+    if (undoAlign()) toast('Alignment undone');
+    else toast('Nothing to undo');
     return;
   }
   if (isTyping(e) || sheetOpen() || e.metaKey || e.ctrlKey || e.altKey) return;

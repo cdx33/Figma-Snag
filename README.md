@@ -38,6 +38,8 @@ Commit the rebuilt `dist/` along with your source changes.
 - header controls, the ? popover and the placement switch;
 - Settings, tabs, Add snag, the ⋯ menu and Export;
 - Compare modes and Adjust alignment;
+- drag to align (`align.pw.ts`): dragging moves the build screenshot, a click doesn't (and still picks a colour), Shift locks the axis, edges snap (not with Ctrl), corner handles and Ctrl+scroll scale, double-click / Reset / Ctrl+Z, the alignment persists after a reload, Side by side shows the same shift, in Float, Dock and Snap;
+- the live comment preview in Add snag (`commentPreview.pw.ts`);
 - resizing in all 8 directions, and Snap alignment.
 
 Screenshots go to `docs/ui-review/`. The first time on a new machine, run `npx playwright install chromium`.
@@ -55,6 +57,17 @@ Below it is the selected-element bar (Float and Dock), then the content. ⚙ ope
 
 **Compare.** Select any layer inside a top-level frame. Pick iOS or Android beside the screenshot actions, then drop, paste (⌘V / Ctrl+V) or choose a build screenshot. Switch between **Side by side**, **Overlay** (with an opacity slider) and **Difference**. Overlay and Difference need a build screenshot: without one they're disabled ("Add a screenshot first"). Each placement (Float, Dock right, Snap) remembers its own view.
 
+**Drag to align** (Overlay and Difference, in Float, Dock right and Snap):
+- **Move:** drag the build screenshot. The cursor shows a move hand over it, and a dashed outline with corner handles appears. A press only becomes a drag after 4 px, so a click still works as before (for example "Pick on build…").
+- **Shift** while dragging keeps the move horizontal or vertical.
+- **Snapping:** when the screenshot's left, right or top edge comes within 4 px of the design's edge, it snaps to it and a pink guide shows. Hold **⌘ / Ctrl** to turn snapping off.
+- **Scale:** drag a corner handle (the aspect ratio is kept and the opposite corner stays put), or use ⌘ / Ctrl + scroll (or pinch) to scale at the pointer. Hold **Alt / Option** while dragging to scale from the centre.
+- A small readout shows `x · y · scale` while you drag.
+- **Double-click** the screenshot to reset (no offset, frame width). **Reset** in Adjust alignment does the same.
+- **⌘Z / Ctrl+Z** undoes the last alignment change (moves, scaling, arrow keys, Fit, Reset, Skip status bar) for this screen and platform, as long as the plugin has focus and you're not typing.
+- The arrow keys (Shift = 10 px) and + / − still work.
+- Alignment is saved per screen and platform and used in every view and placement. Side by side draws the build with the same shift and scale, so pins line up.
+
 **+ Snag** (N) opens a sheet over the lower half of the window, so the preview stays visible. Type the description first. Severity and platform come preset from your defaults. "Details" holds the expected-spec chip and the colour picker. Save with ⌘↵ / Ctrl+↵ and close with Esc.
 
 | Severity | Colour | Use for | In exports and comments |
@@ -69,6 +82,7 @@ Stored data still uses `P1/P2/P3`, so snags from v1 work as they are.
 
 **Settings (⚙) → Defaults**, so you don't pick these every time:
 - Post every snag as a Figma comment (on/off)
+- Details in comments: Full / Short (severity, element, colour only) / None
 - Default platform: iOS / Android / Both / Last used
 - Default severity
 - Attach expected spec automatically (on/off)
@@ -135,6 +149,11 @@ The window goes at `frame − (border, titleBar + header) / zoom`. If the design
 | + / − | Scale screenshot |
 | F | Fit width |
 | B | Skip status bar (iOS 47 pt, Android 24 dp) |
+| Drag | Move screenshot (Overlay / Difference; Shift: straight; ⌘ / Ctrl: no snapping) |
+| Drag a corner | Scale screenshot (Alt / Option: from the centre) |
+| ⌘ / Ctrl + scroll | Scale screenshot at the pointer |
+| Double-click | Reset alignment |
+| ⌘Z / Ctrl+Z | Undo the last alignment change |
 | S | Snap to screen (again: Float; after resizing a snapped window: re-snap) |
 | Shift+D | Dock right (again: Float) |
 | ? | Show the shortcut list |
@@ -158,14 +177,36 @@ Posting snags as comments uses the Figma REST API with a personal access token. 
 
 Clear errors cover an invalid or expired token, a missing "Comments: write" scope, no access to this file, a file without a file key, and network/CORS failures. The token is saved only if Figma accepts it. It is stored only in plugin storage on this computer (`figma.clientStorage`), never in the file. **Remove token** deletes it.
 
-The comment is pinned to the screen at the element's centre:
+The comment is pinned to the screen at the element's centre. Figma comments are plain text, so it's laid out to scan: your text first, a separator, then short labelled lines, with the `SNAG-n` id last (it's how comments are matched to snags):
 
 ```
-[SNAG-3 · Off-design (P2) · Android] Button label is too light
-Element: Login › Form › Sign in › Label (TEXT)
-Expected: Inter Semi Bold 17/22, #1C1C1E (color/text/primary)
-Measured: #55555A (ΔE 18.4)
+Price is black in the app — should be Cherry Cocoa.
+
+──────────
+Off-design · Android
+Price (text)
+Product info › Price row
+Font: Gotham Medium 14 / 16.8 · letter spacing 1
+Colour: #542338 (Cherry Cocoa)
+Size: 120 × 17
+App shows: #000000 (ΔE 32)
+SNAG-12
 ```
+
+- Line 1 of the details is the severity in words and the platform. Then the element's name and type (text, icon, container or image), then its layer path below the screen. Paths over about 60 characters are shortened in the middle.
+- The spec lines depend on the type, and only lines with a value are shown:
+  - text: Font, Colour, Size;
+  - icon: Size, Colour (fill), Stroke (with width);
+  - container: Size, Background, Radius, Padding, Gap;
+  - image: Size, Radius.
+- When the snag has an attached Expected, these lines are the expected values. Otherwise they're the element's design values, under a "Design:" line, so nobody reads them as a confirmed target.
+- "App shows" is the colour measured on the build, if any.
+- **Settings → Defaults → Details in comments:**
+  - **Full** (above);
+  - **Short** (severity, element and colour only);
+  - **None** (your text and the `SNAG-n` id).
+- Add snag has a collapsible **Comment preview** with the exact text, updated as you type.
+- `snags.md` in the Claude export uses the same lines (always Full, with the full path).
 
 After saving, a toast confirms "Posted as a Figma comment ✓" or gives the reason it failed, with **Retry**. You can also post a snag later from its ⋯ menu.
 
@@ -177,7 +218,8 @@ After saving, a toast confirms "Posted as a Figma comment ✓" or gives the reas
 manifest.json         plugin manifest (copied to dist/)
 build.mjs             esbuild: code.js + a single inlined ui.html
 src/shared/           pure logic, unit-tested: spec, colour/ΔE, ids, storage (+ migration), severity, settings defaults,
-                      Figma REST calls (comments, token test), export, geometry, layout
+                      readable comments + Figma REST calls (comments, token test), export, geometry, layout,
+                      drag-to-align maths and undo (alignDrag.ts)
 src/code/main.ts      plugin main thread: selection, frame export, storage, navigation
 src/code/placement.ts window manager: Float / Dock right / Snap to screen, Follow, Float/Dock sizes
 src/ui/               plugin UI (plain TypeScript, no framework; JSZip for the export)

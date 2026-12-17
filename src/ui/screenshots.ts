@@ -103,10 +103,17 @@ export async function loadAlign(storageKey: string, frameId: string, p: Platform
   return { ...DEFAULT_ALIGN, ...(a ?? {}) };
 }
 
-let alignTimer: ReturnType<typeof setTimeout> | undefined;
+let pending: { key: string; value: Align; timer: ReturnType<typeof setTimeout> } | null = null;
+/**
+ * Saves the alignment 400 ms after the last change. A pending save for another screen or
+ * platform is written right away instead of being dropped.
+ */
 export function saveAlignSoon(storageKey: string, frameId: string, p: Platform, a: Align) {
-  clearTimeout(alignTimer);
   const key = alignKey(storageKey, frameId, p);
+  if (pending) {
+    clearTimeout(pending.timer);
+    if (pending.key !== key) call('kvSet', pending.key, pending.value);
+  }
   const value = { ...a };
-  alignTimer = setTimeout(() => call('kvSet', key, value), 400);
+  pending = { key, value, timer: setTimeout(() => { pending = null; call('kvSet', key, value); }, 400) };
 }

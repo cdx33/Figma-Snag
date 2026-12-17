@@ -1,4 +1,5 @@
 import { compareColors } from '../shared/color';
+import { formatCommentMessage } from '../shared/comment';
 import { elementName, shortPath } from '../shared/layout';
 import { formPreset } from '../shared/settings';
 import { SEVERITY, SEVERITIES } from '../shared/severity';
@@ -74,17 +75,34 @@ export function openSnagForm(target: FormTarget, onSaved: () => void) {
   desc.addEventListener('input', () => {
     v.text = desc.value;
     err.textContent = '';
+    updatePreview();
   });
   const err = h('div', { class: 'err small', role: 'alert' });
   const choices = h('div', { class: 'field' });
   const details = h('div', {});
   const commentBox = h('div', { class: 'field' });
+  // Comment preview: built once, its text updated on every change.
+  const previewText = h('pre', { class: 'comment-preview', 'aria-label': 'Comment preview' });
+  const previewNote = h('div', { class: 'muted small' });
+  const previewBox = state.init?.fileKey
+    ? h('div', { class: 'field' }, disclosure('comment-preview', 'Comment preview', previewText, previewNote))
+    : h('div', {});
+  function updatePreview() {
+    const draft = {
+      id: prev?.id ?? 'SNAG-?', screen, element, box, text: v.text.trim() || 'Your description',
+      severity: v.severity, platform: v.platform, expected: v.expected, measured: v.measured,
+    } as Snag;
+    const detail = state.defaults.commentDetail;
+    previewText.textContent = formatCommentMessage(draft, detail);
+    previewNote.textContent = `Details: ${{ full: 'Full', short: 'Short', none: 'None' }[detail]} (change in Settings)${isNew ? ' · the number is assigned on save' : ''}`;
+  }
   const save = h('button', { class: 'primary', title: `Save (${MOD}Enter)` }, isNew ? 'Save' : 'Save changes', h('kbd', { class: 'on-primary' }, `${MOD}↵`));
   let card: HTMLElement | null = null;
 
   const canPick = () => !!state.shot && state.frame?.id === screen.nodeId;
 
   function renderChoices() {
+    updatePreview();
     const hadFocus = choices.contains(document.activeElement);
     queueMicrotask(() => { if (hadFocus && !choices.contains(document.activeElement)) sheet.sheet.focus({ preventScroll: true }); });
     clear(choices,
@@ -99,6 +117,7 @@ export function openSnagForm(target: FormTarget, onSaved: () => void) {
   }
 
   function renderDetails() {
+    updatePreview();
     const summary = [
       'Details',
       h('span', { class: 'muted' }, ` · Expected ${v.expected ? '✓' : '—'} · Colour ${v.measured ? '✓' : '—'}`),
@@ -197,7 +216,7 @@ export function openSnagForm(target: FormTarget, onSaved: () => void) {
     h('div', { class: 'row nowrap sheet-target', title: element.path },
       h('b', {}, elementName(element.path)), h('span', { class: 'chip static' }, element.type),
       h('span', { class: 'muted ellipsis' }, shortPath(element.path, 44))),
-    desc, err, choices, details, commentBox,
+    desc, err, choices, details, commentBox, previewBox,
     h('div', { class: 'row sheet-actions' }, h('span', { class: 'grow' }), h('button', { class: 'ghost', onclick: () => sheet.close(), title: 'Cancel (Esc)' }, 'Cancel'), save),
   );
   const sheet = openSheet(isNew ? 'Add snag' : `Edit ${target.snag.id}`, body, () => {

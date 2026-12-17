@@ -1,5 +1,9 @@
-import { severityLabel } from './severity';
-import { PLATFORM_LABEL, type Snag } from './types';
+import { num } from './format';
+import { shortPath } from './layout';
+import { SEVERITY } from './severity';
+import { colorText, primaryColor, specLine } from './spec';
+import { PATH_SEPARATOR } from './tree';
+import { PLATFORM_LABEL, type Snag, type Spec } from './types';
 
 export const FIGMA_API = 'https://api.figma.com';
 export const TOKEN_SCOPE = 'file_comments:write';
@@ -11,13 +15,116 @@ export function measuredText(m: NonNullable<Snag['measured']>): string {
   return `${m.hex} (ΔE ${m.deltaE}${m.approx ? ', approx.' : ''})`;
 }
 
-export function formatCommentMessage(snag: Snag): string {
-  const lines = [
-    `[${snag.id} · ${severityLabel(snag.severity)} · ${PLATFORM_LABEL[snag.platform]}] ${snag.text}`,
-    `Element: ${snag.element.path} (${snag.element.type})`,
-  ];
-  if (snag.expected) lines.push(`Expected: ${snag.expected}`);
-  if (snag.measured) lines.push(`Measured: ${measuredText(snag.measured)}`);
+/** How much detail a Figma comment carries after the description. */
+export type CommentDetail = 'full' | 'short' | 'none';
+export const COMMENT_DETAILS: readonly CommentDetail[] = ['full', 'short', 'none'];
+
+/** Line between the description and the details (Figma comments are plain text). */
+export const SEPARATOR = '──────────';
+const PATH_MAX = 60;
+
+/** The readable pieces of a snag, shared by Figma comments and snags.md. */
+export interface SnagDetails {
+  /** "Off-design · Android" */
+  severityLine: string;
+  /** "Price (text)" */
+  elementLine: string;
+  /** Ancestors between the screen and the element (the screen when there are none). Full, not shortened. */
+  path: string;
+  /** "Design:" when the lines are the element's design values, not an attached Expected target. */
+  specHeader?: 'Design:';
+  /** Labelled lines: "Font: …", "Colour: …", "Size: …". */
+  specLines: string[];
+  /** "App shows: #000000 (ΔE 32)" */
+  measuredLine?: string;
+  id: string;
+}
+
+const size = (w: number, hh: number) => `${num(w)} × ${num(hh)}`;
+/** "1px" → "1", "-2%" stays. */
+const spacing = (ls: string) => ls.replace(/px$/, '');
+
+/** Labelled spec lines by element type; only lines with a value. */
+export function specDetailLines(spec: Spec): string[] {
+  const lines: string[] = [];
+  switch (spec.kind) {
+    case 'text': {
+      let font = `Font: ${spec.fontFamily} ${spec.fontStyle} ${num(spec.fontSize)} / ${spec.lineHeight}`;
+      if (spec.letterSpacing && spec.letterSpacing !== '0') font += ` · letter spacing ${spacing(spec.letterSpacing)}`;
+      if (spec.textCase && spec.textCase !== 'Original') font += ` · case ${spec.textCase}`;
+      if (spec.mixed) font += ' (mixed styles)';
+      lines.push(font);
+      if (spec.color) lines.push(`Colour: ${colorText(spec.color)}`);
+      lines.push(`Size: ${size(spec.width, spec.height)}`);
+      break;
+    }
+    case 'icon':
+      lines.push(`Size: ${size(spec.width, spec.height)}`);
+      if (spec.fill) lines.push(`Colour: ${colorText(spec.fill)}`);
+      if (spec.stroke) lines.push(`Stroke: ${colorText(spec.stroke)}${spec.strokeWidth !== undefined ? ` · ${num(spec.strokeWidth)} px` : ''}`);
+      break;
+    case 'container':
+      lines.push(`Size: ${size(spec.width, spec.height)}`);
+      if (spec.background) lines.push(`Background: ${colorText(spec.background)}`);
+      if (spec.cornerRadius) lines.push(`Radius: ${spec.cornerRadius}`);
+      if (spec.autoLayout) {
+        lines.push(`Padding: ${spec.autoLayout.padding}`);
+        lines.push(`Gap: ${spec.autoLayout.gap}`);
+      }
+      break;
+    case 'image':
+      lines.push(`Size: ${size(spec.width, spec.height)}`);
+      if (spec.cornerRadius) lines.push(`Radius: ${spec.cornerRadius}`);
+      break;
+  }
+  return lines;
+}
+
+/** The one colour line Short comments keep: text colour, icon fill/stroke or background. */
+function colourLine(spec: Spec): string | undefined {
+  const c = primaryColor(spec);
+  if (!c) return undefined;
+  return `${spec.kind === 'container' ? 'Background' : 'Colour'}: ${colorText(c)}`;
+}
+
+export function snagDetails(snag: Snag, detail: CommentDetail = 'full'): SnagDetails {
+  const parts = snag.element.path.split(PATH_SEPARATOR);
+  const name = parts[parts.length - 1] || snag.element.path;
+  const ancestors = parts.slice(1, -1);
+  const path = ancestors.length ? ancestors.join(PATH_SEPARATOR) : snag.screen.name || parts[0];
+  const spec = snag.element.spec;
+  // The chip attaches specLine(spec); anything else is a hand-written or legacy Expected.
+  const expectedIsSpec = !!snag.expected && snag.expected === specLine(spec);
+  let specLines: string[];
+  if (detail === 'none') specLines = [];
+  else if (snag.expected && !expectedIsSpec) specLines = [`Expected: ${snag.expected}`];
+  else if (detail === 'short') specLines = [colourLine(spec)].filter((l): l is string => !!l);
+  else specLines = specDetailLines(spec);
+  return {
+    severityLine: `${SEVERITY[snag.severity].word} · ${PLATFORM_LABEL[snag.platform]}`,
+    elementLine: `${name} (${spec.kind})`,
+    path,
+    specHeader: !snag.expected && specLines.length ? 'Design:' : undefined,
+    specLines,
+    measuredLine: snag.measured && detail !== 'none' ? `App shows: ${measuredText(snag.measured)}` : undefined,
+    id: snag.id,
+  };
+}
+
+/**
+ * Plain-text Figma comment: the description, a separator, short labelled lines, and the
+ * SNAG id last (it matches comments to snags).
+ */
+export function formatCommentMessage(snag: Snag, detail: CommentDetail = 'full'): string {
+  const text = snag.text.trim();
+  if (detail === 'none') return `${text}\n\n${snag.id}`;
+  const d = snagDetails(snag, detail);
+  const lines = [text, '', SEPARATOR, d.severityLine, d.elementLine];
+  if (detail === 'full') lines.push(shortPath(d.path, PATH_MAX));
+  if (d.specHeader) lines.push(d.specHeader);
+  lines.push(...d.specLines);
+  if (d.measuredLine) lines.push(d.measuredLine);
+  lines.push(d.id);
   return lines.join('\n');
 }
 
@@ -30,10 +137,10 @@ export interface CommentRequest {
  * POST /v1/files/:key/comments, pinned to the screen at the element's centre
  * (the REST API pins comments to a frame plus an offset inside it).
  */
-export function buildCommentRequest(fileKey: string, token: string, snag: Snag): CommentRequest {
+export function buildCommentRequest(fileKey: string, token: string, snag: Snag, detail: CommentDetail = 'full'): CommentRequest {
   const { box } = snag;
   const body = {
-    message: formatCommentMessage(snag),
+    message: formatCommentMessage(snag, detail),
     client_meta: {
       node_id: snag.screen.nodeId,
       node_offset: { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) },

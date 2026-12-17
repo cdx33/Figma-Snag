@@ -13,6 +13,13 @@ describe('settings defaults', () => {
     expect(normalizeDefaults({ postComments: false }, { postComment: true }).postComments).toBe(false);
   });
 
+  it('comment details: Full by default; Short / None kept; garbage dropped', () => {
+    expect(DEFAULT_DEFAULTS.commentDetail).toBe('full');
+    expect(normalizeDefaults({ commentDetail: 'short' }).commentDetail).toBe('short');
+    expect(normalizeDefaults({ commentDetail: 'none' }).commentDetail).toBe('none');
+    expect(normalizeDefaults({ commentDetail: 'verbose' }).commentDetail).toBe('full');
+  });
+
   it('keeps valid values and drops garbage', () => {
     const d = normalizeDefaults({ postComments: true, platform: 'android', severity: 'Broken', attachExpected: true, afterSave: 'stay', lastPlatform: 'ios' });
     expect(d).toEqual({ ...DEFAULT_DEFAULTS, postComments: true, platform: 'android', severity: 'P1', attachExpected: true, afterSave: 'stay', lastPlatform: 'ios' });

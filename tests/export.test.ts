@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { buildDataJson, buildExport, EXPORT_SCHEMA, estimateExportBytes, exportFileName, figmaNodeLink } from '../src/shared/export';
+import { specLine } from '../src/shared/spec';
 import { makeSnag } from './helpers';
 
 const snags = [
@@ -46,16 +47,26 @@ describe('snags.md', () => {
     expect(md.indexOf('## Home')).toBeLessThan(md.indexOf('## Login'));
     expect(md.indexOf('### SNAG-2')).toBeLessThan(md.indexOf('### SNAG-1'));
   });
-  it('lists element, description, expected, measured, platform, status and link', () => {
+  it('lists the same readable lines as comments: severity, element, path, spec, measured, status, link', () => {
     const block = md.slice(md.indexOf('### SNAG-2'), md.indexOf('### SNAG-1'));
     expect(block).toContain('### SNAG-2 · Broken (P1) · Android · open');
     expect(block).toContain('Label is too light');
-    expect(block).toContain('- Element: Login › Form › Sign in › Label (TEXT), node `1:20`');
+    expect(block).toContain('- Broken · Android');
+    expect(block).toContain('- Element: Label (text) · TEXT · node `1:20`');
+    expect(block).toContain('- Path: Login › Form › Sign in › Label');
     expect(block).toContain('- Figma: https://www.figma.com/design/KEY123/?node-id=1-20');
+    // A hand-written Expected is kept as it is.
     expect(block).toContain('- Expected: Inter Semi Bold 17/22');
-    expect(block).toContain('- Measured: #55555A (ΔE 18.4)');
-    expect(block).toContain('- Platform: Android');
+    expect(block).toContain('- App shows: #55555A (ΔE 18.4)');
     expect(block).toContain('- Status: open');
+    // Without Expected the spec lines come from the design, labelled as such.
+    const s1 = md.slice(md.indexOf('### SNAG-1'));
+    expect(s1).toContain([
+      '- Design (from Figma, not confirmed as the target):',
+      '  - Font: Inter Semi Bold 17 / 22',
+      '  - Colour: #1C1C1E (color/text/primary)',
+      '  - Size: 60 × 22',
+    ].join('\n'));
     expect(md).toContain('### SNAG-3 · Off-design (P2) · iOS + Android · resolved');
   });
 });
@@ -87,5 +98,14 @@ describe('misc', () => {
     expect(estimateExportBytes(snags, 0)).toBeGreaterThan(4000);
     expect(estimateExportBytes(snags, 3) - estimateExportBytes(snags, 0)).toBe(450_000);
     expect(exportFileName('Shop App — QA!', new Date('2026-12-17T08:00:00Z'))).toBe('figma-snag-shop-app-qa-2026-12-17.zip');
+  });
+});
+
+describe('snags.md with an attached Expected', () => {
+  it('lists the spec lines under Expected, without the Design label', () => {
+    const s = makeSnag();
+    const md = buildExport([{ ...s, expected: specLine(s.element.spec) }], ctx)['snags.md'];
+    expect(md).toContain('- Expected:\n  - Font: Inter Semi Bold 17 / 22\n  - Colour: #1C1C1E (color/text/primary)\n  - Size: 60 × 22');
+    expect(md).not.toContain('Design (from Figma');
   });
 });

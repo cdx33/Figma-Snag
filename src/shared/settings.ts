@@ -1,3 +1,4 @@
+import { COMMENT_DETAILS, type CommentDetail } from './comment';
 import { PLACEMENTS, type Offset, type Placement, type PlacementOnOpen } from './placement';
 import { normalizeSeverity } from './severity';
 import { VIEW_MODES, type Platform, type Severity, type SnagPlatform, type ViewMode } from './types';
@@ -10,6 +11,8 @@ export interface Defaults {
   v: 2;
   /** Post every new snag as a Figma comment. */
   postComments: boolean;
+  /** Details in comments: full spec, short (severity, element, colour) or none. */
+  commentDetail: CommentDetail;
   platform: DefaultPlatform;
   severity: Severity;
   /** Attach the design spec as "Expected" on new snags. */
@@ -35,6 +38,7 @@ export const LEGACY_POST_COMMENT_KEY = 'post-comment';
 export const DEFAULT_DEFAULTS: Defaults = {
   v: 2,
   postComments: false,
+  commentDetail: 'full',
   platform: 'last',
   severity: 'P2',
   attachExpected: false,
@@ -58,6 +62,7 @@ export function normalizeDefaults(raw: unknown, legacy: { postComment?: unknown;
   const out: Defaults = { ...DEFAULT_DEFAULTS, snapOffset: { ...DEFAULT_DEFAULTS.snapOffset }, compareModes: { ...DEFAULT_DEFAULTS.compareModes } };
   if (typeof r.postComments === 'boolean') out.postComments = r.postComments;
   else if (!hasSaved && legacy.postComment === true) out.postComments = true;
+  if (COMMENT_DETAILS.includes(r.commentDetail as CommentDetail)) out.commentDetail = r.commentDetail as CommentDetail;
   if (PLATFORMS.includes(r.platform as DefaultPlatform)) out.platform = r.platform as DefaultPlatform;
   if (r.severity !== undefined) out.severity = normalizeSeverity(r.severity);
   if (typeof r.attachExpected === 'boolean') out.attachExpected = r.attachExpected;

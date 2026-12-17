@@ -95,7 +95,7 @@ describe('postComment', () => {
       message: formatCommentMessage(snag),
       client_meta: { node_id: '1:2', node_offset: { x: 130, y: 411 } },
     });
-    expect(JSON.parse(calls[0].body!).message).toMatch(/^\[SNAG-1 · Off-design \(P2\) · Android\]/);
+    expect(JSON.parse(calls[0].body!).message).toMatch(/^Label is too light\n\n──────────\nOff-design · Android\n[\s\S]*\nSNAG-1$/);
   });
 
   it('accepts a 2xx without JSON', async () => {

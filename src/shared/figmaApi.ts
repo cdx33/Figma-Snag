@@ -1,4 +1,4 @@
-import { buildCommentRequest, commentErrorMessage, errorDetail, FIGMA_API, NETWORK_ERROR, TOKEN_SCOPE } from './comment';
+import { buildCommentRequest, type CommentDetail, commentErrorMessage, errorDetail, FIGMA_API, NETWORK_ERROR, TOKEN_SCOPE } from './comment';
 import type { Snag } from './types';
 
 /** The subset of window.fetch used here (tests pass a mock). */
@@ -11,8 +11,8 @@ export type FetchLike = (url: string, init?: { method?: string; headers?: Record
 export type PostResult = { ok: true; id?: string } | { ok: false; status: number; reason: string };
 
 /** Sends one comment. Never throws: network/CORS failures come back as status 0 with a reason. */
-export async function postComment(fetchFn: FetchLike, fileKey: string, token: string, snag: Snag): Promise<PostResult> {
-  const req = buildCommentRequest(fileKey, token.trim(), snag);
+export async function postComment(fetchFn: FetchLike, fileKey: string, token: string, snag: Snag, detail: CommentDetail = 'full'): Promise<PostResult> {
+  const req = buildCommentRequest(fileKey, token.trim(), snag, detail);
   let res: Awaited<ReturnType<FetchLike>>;
   try {
     res = await fetchFn(req.url, req.init);

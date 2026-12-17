@@ -1,3 +1,4 @@
+import type { CommentDetail } from '../shared/comment';
 import type { PlacementOnOpen } from '../shared/placement';
 import type { AfterSave, DefaultPlatform } from '../shared/settings';
 import type { Severity, StorageMode } from '../shared/types';
@@ -64,6 +65,11 @@ function renderDefaults() {
       d.postComments && !state.hasToken && !noKey ? h('div', { class: 'small warn' }, 'Connect Figma below to post comments.') : null,
       noKey ? h('div', { class: 'small muted' }, 'Not available in this file (no file key).') : null),
     d.postComments, (on) => saveDefaults({ postComments: on })),
+    formRow('Details in comments', segmented<CommentDetail>([
+      { value: 'full', label: 'Full', title: 'Severity, element, path and the spec lines for its type' },
+      { value: 'short', label: 'Short', title: 'Severity, element and colour only' },
+      { value: 'none', label: 'None', title: 'Just your text and the SNAG id' },
+    ], d.commentDetail, (c) => saveDefaults({ commentDetail: c }), 'Details in comments'), 'What follows your text in Figma comments'),
     formRow('Platform', segmented<DefaultPlatform>([
       { value: 'ios', label: 'iOS' },
       { value: 'android', label: 'Android' },

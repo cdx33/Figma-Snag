@@ -22,7 +22,7 @@ export async function postSnagComment(snag: Snag): Promise<string | null> {
   const token = await getToken();
   const pre = commentPrecheck(fileKey, token);
   if (pre) return pre;
-  const res = await postComment(browserFetch, fileKey!, token!, snag);
+  const res = await postComment(browserFetch, fileKey!, token!, snag, state.defaults.commentDetail);
   if (!res.ok) return res.reason;
   if (res.id) {
     await call('updateSnag', snag.id, { commentId: res.id }).catch(() => undefined);
